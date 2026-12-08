@@ -16,6 +16,8 @@ const sameKeys = (a, b) =>
   a.length === b.length && a.every((key, i) => key === b[i])
 
 const DUPLICATE_KEY_ERROR = 11000
+const DEFAULT_SPRINT_CADENCE_DAYS = 14
+const DEFAULT_SPRINT_ANCHOR = '2026-07-08T00:00:00.000Z'
 
 const toDate = (value) => (value ? new Date(value) : undefined)
 const toIso = (value) => (value instanceof Date ? value.toISOString() : value)
@@ -98,31 +100,66 @@ export async function createProject(db, projectData) {
   return toProject(document)
 }
 
-// Updates an existing project and stamps updatedAt.
-export async function updateProject(db, slug, updateData) {
-  const now = new Date()
-  const { jira, ...rest } = updateData
-  const $set = {
-    ...rest,
-    updatedAt: now
+function applyJiraFields($set, jira) {
+  if (!jira) {
+    return
   }
   // Per-field paths, so sync-owned fields such as jira.lastSyncedAt survive an edit.
-  for (const [key, value] of Object.entries(jira ?? {})) {
+  for (const [key, value] of Object.entries(jira)) {
     $set[`jira.${key}`] = value
   }
   // An admin's field wins over detection; null hands the choice back to detection.
-  if (jira && Object.hasOwn(jira, 'storyPointsField')) {
-    $set['jira.storyPointsFieldSource'] =
-      jira.storyPointsField === null ? null : 'admin'
-    if (jira.storyPointsField === null) {
-      $set['jira.storyPointsFieldDetectedAt'] = null
-    }
+  if (!Object.hasOwn(jira, 'storyPointsField')) {
+    return
   }
+  if (jira.storyPointsField === null) {
+    $set['jira.storyPointsFieldSource'] = null
+    $set['jira.storyPointsFieldDetectedAt'] = null
+  } else {
+    $set['jira.storyPointsFieldSource'] = 'admin'
+  }
+}
+
+function buildProjectUpdateSet(updateData, now) {
+  const { jira, ...rest } = updateData
+  const $set = { ...rest, updatedAt: now }
+  applyJiraFields($set, jira)
   if (updateData.adoptionStartDate !== undefined) {
     $set.adoptionStartDate = updateData.adoptionStartDate
       ? toDate(updateData.adoptionStartDate)
       : null
   }
+  return $set
+}
+
+async function prepareJiraKeyChange(collection, slug, jira, $set, $unset) {
+  const current = await collection.findOne(
+    { slug },
+    { projection: { 'jira.projectKeys': 1 } }
+  )
+  if (!current) {
+    return null
+  }
+  const storedKeys = current.jira?.projectKeys ?? []
+  // Pinned to the key just read, so the resets below belong to the key they replace (ADR 0013).
+  const filter = storedKeys.length
+    ? { slug, 'jira.projectKeys': storedKeys }
+    : { slug, 'jira.projectKeys.0': { $exists: false } }
+  if (storedKeys.length > 0 && !sameKeys(storedKeys, jira.projectKeys)) {
+    $set['jira.lastSyncedAt'] = null
+    $set['jira.detectedStatuses'] = []
+    $set['jira.detectedStatusesAt'] = null
+    if (jira.boardId === undefined) {
+      $unset['jira.boardId'] = ''
+    }
+  }
+  return filter
+}
+
+// Updates an existing project and stamps updatedAt.
+export async function updateProject(db, slug, updateData) {
+  const { jira } = updateData
+  const $set = buildProjectUpdateSet(updateData, new Date())
   const collection = db.collection(PROJECTS_COLLECTION)
   if (jira) {
     // A dotted path cannot be created inside a null sub-document.
@@ -131,40 +168,22 @@ export async function updateProject(db, slug, updateData) {
       { $set: { jira: {} } }
     )
   }
-  const requestedKeys = jira?.projectKeys
   const $unset = {}
-  let filter = { slug }
-  if (requestedKeys !== undefined) {
-    const current = await collection.findOne(
-      { slug },
-      { projection: { 'jira.projectKeys': 1 } }
-    )
-    if (!current) {
-      return null
-    }
-    const storedKeys = current.jira?.projectKeys ?? []
-    // Pinned to the key just read, so the resets below belong to the key they replace (ADR 0013).
-    filter = storedKeys.length
-      ? { slug, 'jira.projectKeys': storedKeys }
-      : { slug, 'jira.projectKeys.0': { $exists: false } }
-    if (storedKeys.length > 0 && !sameKeys(storedKeys, requestedKeys)) {
-      $set['jira.lastSyncedAt'] = null
-      $set['jira.detectedStatuses'] = []
-      $set['jira.detectedStatusesAt'] = null
-      if (jira.boardId === undefined) {
-        $unset['jira.boardId'] = ''
-      }
-    }
+  const hasKeyUpdate = jira?.projectKeys !== undefined
+  const filter = hasKeyUpdate
+    ? await prepareJiraKeyChange(collection, slug, jira, $set, $unset)
+    : { slug }
+  if (!filter) {
+    return null
   }
-  const result = await collection.findOneAndUpdate(
-    filter,
-    Object.keys($unset).length ? { $set, $unset } : { $set },
-    { returnDocument: 'after' }
-  )
-  if (!result && requestedKeys !== undefined) {
+  const update = Object.keys($unset).length ? { $set, $unset } : { $set }
+  const result = await collection.findOneAndUpdate(filter, update, {
+    returnDocument: 'after'
+  })
+  if (!result && hasKeyUpdate) {
     throw Boom.conflict(JIRA_KEY_CONFLICT_MESSAGE)
   }
-  return result ? toProject(result) : null
+  return toProject(result)
 }
 
 // Replaces an active project's sprint calendar; null when the project is gone.
@@ -367,13 +386,13 @@ export async function findProjectPayloads(db, projectSlug, { from, to } = {}) {
 // Generates count sprint objects based on the project sprint calendar.
 export function getProjectSprints(project, count = 5, now = new Date()) {
   const calendar = project?.sprintCalendar || {
-    cadenceDays: 14,
-    anchorDate: new Date('2026-07-08T00:00:00.000Z')
+    cadenceDays: DEFAULT_SPRINT_CADENCE_DAYS,
+    anchorDate: new Date(DEFAULT_SPRINT_ANCHOR)
   }
-  const cadenceDays = calendar.cadenceDays ?? 14
+  const cadenceDays = calendar.cadenceDays ?? DEFAULT_SPRINT_CADENCE_DAYS
   const anchorDate = calendar.anchorDate
     ? new Date(calendar.anchorDate)
-    : new Date('2026-07-08T00:00:00.000Z')
+    : new Date(DEFAULT_SPRINT_ANCHOR)
 
   const sprintLengthMs = cadenceDays * 24 * 60 * 60 * 1000
   const current = Math.floor(

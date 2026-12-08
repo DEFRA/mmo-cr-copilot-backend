@@ -1,0 +1,55 @@
+{
+  "schema": "ai-attribution/2",
+  "id": "3b255d2e420f",
+  "extensionVersion": "1.1.1",
+  "totals": {
+    "aiCompletion": 0,
+    "aiChat": 0,
+    "aiAgent": 1,
+    "aiModified": 0,
+    "pasted": 0,
+    "typed": 0,
+    "untracked": 0
+  },
+  "fileCount": 1,
+  "signals": {
+    "agentHooks": "installed",
+    "completionKeys": "enabled",
+    "usage": "captured"
+  },
+  "usage": {
+    "source": "copilot-session-log",
+    "split": "per-request",
+    "sessions": [
+      {
+        "agent": "GitHub Copilot (VS Code)",
+        "splitAcross": 2,
+        "models": [
+          {
+            "model": "gemini-4-neon",
+            "requests": 9,
+            "inputTokens": 1118138,
+            "outputTokens": 4935,
+            "cacheReadTokens": 1038130,
+            "cacheCreationTokens": 0,
+            "reasoningTokens": 2339,
+            "credits": 46.9776
+          }
+        ]
+      }
+    ],
+    "totals": {
+      "requests": 9,
+      "inputTokens": 1118138,
+      "outputTokens": 4935,
+      "cacheReadTokens": 1038130,
+      "cacheCreationTokens": 0,
+      "reasoningTokens": 2339,
+      "credits": 46.9776
+    },
+    "window": {
+      "from": "2026-12-04T11:38:36.696Z",
+      "to": "2026-12-07T10:02:32.184Z"
+    }
+  }
+}
