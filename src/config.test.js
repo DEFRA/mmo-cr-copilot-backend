@@ -109,6 +109,22 @@ describe('#config required secrets', () => {
     expect(local.config.get('auth.devBypass')).toBe(true)
   })
 
+  test('Should allow AUTH_ACCEPT_V1_TOKENS in a deployed environment and default it to off', async () => {
+    const deployed = {
+      ENVIRONMENT: 'prod',
+      NODE_ENV: 'production',
+      INGEST_TOKEN: 'a-real-secret',
+      AUTH_DEV_BYPASS: 'false',
+      ...ENTRA
+    }
+
+    const off = await loadConfig(deployed)
+    const on = await loadConfig({ ...deployed, AUTH_ACCEPT_V1_TOKENS: 'true' })
+
+    expect(off.config.get('auth.acceptV1Tokens')).toBe(false)
+    expect(on.config.get('auth.acceptV1Tokens')).toBe(true)
+  })
+
   test('Should always redact credentials from logs', async () => {
     for (const ENVIRONMENT of ['local', 'prod']) {
       const { config } = await loadConfig({

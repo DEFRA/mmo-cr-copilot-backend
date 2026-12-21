@@ -53,11 +53,14 @@ export const validClaims = (overrides = {}) => ({
 /**
  * Signs a v2 access token. A claim set to `undefined` is omitted, which is how
  * tests produce "missing claim" cases; header overrides allow alg tricks.
+ * `options.claims` replaces the default claim set.
  */
 export async function signAccessToken(keys, overrides = {}, options = {}) {
   const now = options.now ?? Math.floor(Date.now() / 1000)
   const claims = Object.fromEntries(
-    Object.entries(validClaims(overrides)).filter(([, v]) => v !== undefined)
+    Object.entries(options.claims ?? validClaims(overrides)).filter(
+      ([, v]) => v !== undefined
+    )
   )
   const jwt = new SignJWT(claims)
     .setProtectedHeader({ alg: 'RS256', kid: keys.kid, ...options.header })
@@ -79,6 +82,37 @@ export async function signAccessToken(keys, overrides = {}, options = {}) {
     jwt.setExpirationTime(options.expiresAt)
   }
   return jwt.sign(options.key ?? keys.privateKey)
+}
+
+export const V1_ISSUER = `https://sts.windows.net/${TEST_IDS.tenant}/`
+export const V1_AUDIENCE = `api://${TEST_IDS.backendClient}`
+
+export const validV1Claims = (overrides = {}) => ({
+  ver: '1.0',
+  tid: TEST_IDS.tenant,
+  oid: TEST_IDS.oid,
+  name: 'Test User',
+  upn: 'test.user@example.test',
+  unique_name: 'test.user@example.test',
+  scp: 'access_as_user',
+  appid: TEST_IDS.dashboardClient,
+  appidacr: '1',
+  groups: ['AG-Test-Project-User'],
+  ...overrides
+})
+
+/** Signs a v1.0 access token; a claim set to `undefined` is omitted. */
+export function signV1AccessToken(keys, overrides = {}, options = {}) {
+  return signAccessToken(
+    keys,
+    {},
+    {
+      issuer: V1_ISSUER,
+      audience: V1_AUDIENCE,
+      ...options,
+      claims: validV1Claims(overrides)
+    }
+  )
 }
 
 /** A token with alg "none" and no signature. */

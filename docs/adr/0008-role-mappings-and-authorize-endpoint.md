@@ -1,6 +1,7 @@
 # 0008. Entra token validation, role mappings and the authorize endpoint
 
-- **Status:** Accepted
+- **Status:** Accepted; token version, issuer, audience and client-claim rules amended by
+  [0014](0014-accept-entra-v1-access-tokens.md)
 - **Date:** 2026-10-28
 
 ## Context
