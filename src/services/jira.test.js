@@ -545,7 +545,12 @@ describe('#createJiraClient', () => {
         )
         expect(result.unresolved).toEqual(['GONE-1', 'FI0-1'])
         expect(logger.warn).toHaveBeenCalledWith(
-          'Jira project GONE is not visible to the Jira account'
+          expect.objectContaining({
+            event: expect.objectContaining({ reason: 'not-visible' })
+          }),
+          expect.stringMatching(
+            /^\[JIRA\]\[GONE\]\[JIRA-PROJECT\]\[isVisible\]\[NOT-FOUND\]/
+          )
         )
       })
 
@@ -674,7 +679,7 @@ describe('#createJiraClient', () => {
   })
 
   describe('#getBoardSprints', () => {
-    test('Should page through active and closed sprints', async () => {
+    test('Should page through active, closed and future sprints', async () => {
       const fetch = vi
         .fn()
         .mockResolvedValueOnce(
@@ -688,9 +693,99 @@ describe('#createJiraClient', () => {
 
       expect(sprints).toEqual([{ id: 1 }, { id: 2 }])
       expect(fetch.mock.calls[0][0]).toBe(
-        `${BASE}/rest/agile/1.0/board/7/sprint?state=active,closed&maxResults=50&startAt=0`
+        `${BASE}/rest/agile/1.0/board/7/sprint?state=active,closed,future&maxResults=50&startAt=0`
       )
       expect(fetch.mock.calls[1][0]).toContain('startAt=1')
+    })
+  })
+
+  describe('#discoverBoards', () => {
+    const boardUrl = `${BASE}/rest/agile/1.0/board?projectKeyOrId=CRAR&type=scrum&maxResults=50&startAt=0`
+
+    test('Should keep boards located in the project and label them from the Jira name', async () => {
+      const fetch = vi.fn().mockResolvedValue(
+        jsonResponse({
+          values: [
+            { id: 7, name: 'CRAR board', location: { projectKey: 'CRAR' } },
+            { id: 8, name: 'Other', location: { projectKey: 'OTHR' } }
+          ],
+          isLast: true
+        })
+      )
+
+      await expect(client({ fetch }).discoverBoards('CRAR')).resolves.toEqual([
+        { id: 7, label: 'CRAR board' }
+      ])
+      expect(fetch.mock.calls[0][0]).toBe(boardUrl)
+    })
+
+    test('Should return every scrum board when none is located in the project', async () => {
+      const fetch = vi.fn().mockResolvedValue(
+        jsonResponse({
+          values: [{ id: 7, name: 'A' }, { id: 8, name: 'B' }, { name: 'x' }],
+          isLast: true
+        })
+      )
+
+      await expect(client({ fetch }).discoverBoards('CRAR')).resolves.toEqual([
+        { id: 7, label: 'A' },
+        { id: 8, label: 'B' }
+      ])
+    })
+
+    test('Should page through boards', async () => {
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          jsonResponse({ values: [{ id: 1, name: 'A' }], isLast: false })
+        )
+        .mockResolvedValueOnce(
+          jsonResponse({ values: [{ id: 2, name: 'B' }], isLast: true })
+        )
+
+      const boards = await client({ fetch }).discoverBoards('CRAR')
+
+      expect(boards.map((b) => b.id)).toEqual([1, 2])
+      expect(fetch.mock.calls[1][0]).toContain('startAt=1')
+    })
+
+    test('Should make no request when not configured or the key is invalid', async () => {
+      const fetch = vi.fn()
+
+      await expect(
+        client({ baseUrl: '', fetch }).discoverBoards('CRAR')
+      ).resolves.toEqual([])
+      await expect(
+        client({ fetch }).discoverBoards('bad key')
+      ).resolves.toEqual([])
+      expect(fetch).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('#getBoard', () => {
+    test('Should return the board id, label and type', async () => {
+      const fetch = vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse({ id: 7, name: 'CRAR board', type: 'scrum' })
+        )
+
+      await expect(client({ fetch }).getBoard(7)).resolves.toEqual({
+        id: 7,
+        label: 'CRAR board',
+        type: 'scrum'
+      })
+      expect(fetch.mock.calls[0][0]).toBe(`${BASE}/rest/agile/1.0/board/7`)
+    })
+
+    test('Should return null when not configured or the id is invalid', async () => {
+      const fetch = vi.fn()
+
+      await expect(
+        client({ baseUrl: '', fetch }).getBoard(7)
+      ).resolves.toBeNull()
+      await expect(client({ fetch }).getBoard(0)).resolves.toBeNull()
+      expect(fetch).not.toHaveBeenCalled()
     })
   })
 

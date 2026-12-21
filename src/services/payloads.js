@@ -1,3 +1,4 @@
+import { logInfo, logWarn } from '#/common/helpers/logging/trace-log.js'
 import { COUNTED_CLASSIFICATIONS } from '#/schemas/payload.js'
 import { computeComplexityScore } from '#/services/complexity.js'
 import { linkPrsToJiraIssues } from '#/services/pr-jira-links.js'
@@ -204,9 +205,16 @@ function applyClassificationOverrides(payload, overrides, logger) {
     return payload
   }
 
-  logger?.info(
-    `Re-applied ${applied} manual commit classification(s) to ${payload.repository}#${payload.prNumber}`
-  )
+  logInfo({
+    logger,
+    journey: 'INGEST',
+    reference: prLabel(payload),
+    entity: 'COMMIT-CLASSIFICATION',
+    fn: 'applyClassificationOverrides',
+    message: 'SUCCESS',
+    data: { appliedCount: applied },
+    event: { category: 'database', action: 'reclassify', outcome: 'success' }
+  })
 
   return {
     ...payload,
@@ -228,14 +236,31 @@ function withSourceBranch(payload, previous, logger) {
     return payload
   }
   if (!previous?.sourceBranch) {
-    logger?.warn(
-      `sourceBranch omitted for ${prLabel(payload)} and no previous message was found`
-    )
+    logWarn({
+      logger,
+      journey: 'INGEST',
+      reference: prLabel(payload),
+      entity: 'SOURCE-BRANCH',
+      fn: 'withSourceBranch',
+      message: 'NOT-FOUND',
+      event: {
+        category: 'database',
+        action: 'ingest',
+        outcome: 'unknown',
+        reason: 'source-branch-omitted'
+      }
+    })
     return payload
   }
-  logger?.info(
-    `sourceBranch omitted for ${prLabel(payload)}; backfilled '${previous.sourceBranch}' from the previous message`
-  )
+  logInfo({
+    logger,
+    journey: 'INGEST',
+    reference: prLabel(payload),
+    entity: 'SOURCE-BRANCH',
+    fn: 'withSourceBranch',
+    message: 'BACKFILLED',
+    event: { category: 'database', action: 'ingest', outcome: 'success' }
+  })
   return { ...payload, sourceBranch: previous.sourceBranch }
 }
 
@@ -313,9 +338,20 @@ export async function savePayload(db, payload, logger) {
   )
 
   if (isShadowedBackfill(payload, previous)) {
-    logger?.info(
-      `Skipped backfill for ${prLabel(payload)}; a live merged payload exists`
-    )
+    logInfo({
+      logger,
+      journey: 'INGEST',
+      reference: prLabel(payload),
+      entity: 'ANALYTICS-PAYLOAD',
+      fn: 'savePayload',
+      message: 'SKIPPED',
+      event: {
+        category: 'database',
+        action: 'ingest',
+        outcome: 'success',
+        reason: 'live-record-exists'
+      }
+    })
     return { record: payload, stored: false }
   }
 
@@ -341,9 +377,20 @@ export async function savePayload(db, payload, logger) {
     return { record, stored: true, projectSlug }
   }
 
-  logger?.info(
-    `Ignored a stale analytics payload for ${prLabel(record)}; the stored record is already at or ahead of ${record.calculatedAt}`
-  )
+  logInfo({
+    logger,
+    journey: 'INGEST',
+    reference: prLabel(record),
+    entity: 'ANALYTICS-PAYLOAD',
+    fn: 'savePayload',
+    message: 'IGNORED-STALE',
+    event: {
+      category: 'database',
+      action: 'ingest',
+      outcome: 'success',
+      reason: 'stale-payload'
+    }
+  })
 
   return { record, stored: false }
 }

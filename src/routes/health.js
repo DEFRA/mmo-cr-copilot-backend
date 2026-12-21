@@ -1,3 +1,5 @@
+import { logError } from '#/common/helpers/logging/trace-log.js'
+
 const statusServiceUnavailable = 503
 
 /**
@@ -13,7 +15,20 @@ export const health = {
     try {
       await request.db.admin().ping()
     } catch (error) {
-      request.logger.error({ err: error }, 'Health check failed: MongoDB ping')
+      logError({
+        logger: request.logger,
+        journey: 'HEALTH',
+        entity: 'MONGO-DB',
+        fn: 'handler',
+        message: 'FAILURE',
+        error,
+        event: {
+          category: 'database',
+          action: 'ping',
+          outcome: 'failure',
+          reason: 'mongo-ping-failed'
+        }
+      })
 
       return h
         .response({ message: 'unhealthy', dependencies: { mongodb: 'down' } })

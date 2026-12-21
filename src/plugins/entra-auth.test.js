@@ -44,6 +44,8 @@ describe('#entra-auth strategy', () => {
     server = await createServer({ jwks: keys.jwks })
     await server.initialize()
     server.ext('onRequest', (request, h) => {
+      // The trace-log helpers skip a level the logger has switched off.
+      request.logger.isLevelEnabled = () => true
       const wrap = (level) => {
         const original = request.logger[level].bind(request.logger)
         request.logger[level] = (...args) => {
@@ -51,7 +53,7 @@ describe('#entra-auth strategy', () => {
           return original(...args)
         }
       }
-      ;['warn', 'info', 'error'].forEach(wrap)
+      ;['warn', 'info', 'error', 'debug'].forEach(wrap)
       return h.continue
     })
   })
@@ -73,7 +75,11 @@ describe('#entra-auth strategy', () => {
   })
 
   const authFailure = () =>
-    logged.find(({ args }) => args[0]?.event?.category === 'authentication')
+    logged.find(
+      ({ args }) =>
+        args[0]?.event?.category === 'authentication' &&
+        args[0]?.event?.outcome === 'failure'
+    )
 
   const expectNoJwtLogged = () => {
     expect(JSON.stringify(logged)).not.toMatch(/eyJ/)
@@ -145,6 +151,19 @@ describe('#entra-auth strategy', () => {
       expectNoJwtLogged()
     })
 
+    test('Should never log the caller object id when a token is rejected', async () => {
+      const token = await tokenFor({}, { audience: 'api://other' })
+
+      const { statusCode } = await get('/api/projects', bearer(token))
+
+      expect(statusCode).toBe(401)
+      expect(authFailure().args[1]).toMatch(
+        /^\[AUTHENTICATION\]\[ACCESS-TOKEN\]\[logFailure\]\[FAILURE\]/
+      )
+      expect(authFailure().args[0].user).toBeUndefined()
+      expect(JSON.stringify(logged)).not.toContain(TEST_IDS.oid)
+    })
+
     test('Should answer 403 insufficient_scope when access_as_user is missing', async () => {
       const token = await tokenFor({ scp: 'other' })
 
@@ -184,6 +203,11 @@ describe('#entra-auth strategy', () => {
 
       expect(statusCode).toBe(200)
       expect(result.projects).toEqual([])
+      const success = logged.find(({ level }) => level === 'debug')
+      expect(success.args[1]).toMatch(
+        /^\[AUTHENTICATION\]\[ACCESS-TOKEN\]\[authenticate\]\[SUCCESS\]/
+      )
+      expect(JSON.stringify(logged)).not.toContain(TEST_IDS.oid)
     })
 
     test('Should ignore a roles claim without an admin mapping', async () => {
@@ -381,7 +405,10 @@ describe('#entra-auth start-up', () => {
       `https://login.microsoftonline.com/${TENANT}/discovery/v2.0/keys`
     ])
     expect(logger.info).toHaveBeenCalledWith(
-      'Entra v1.0 access tokens are accepted (AUTH_ACCEPT_V1_TOKENS)'
+      expect.objectContaining({
+        event: expect.objectContaining({ action: 'accept-v1-tokens' })
+      }),
+      expect.stringMatching(/^\[AUTHENTICATION\]\[ACCESS-TOKEN\]\[warm\]/)
     )
   })
 })

@@ -1,5 +1,6 @@
 import Boom from '@hapi/boom'
 
+import { logWarn } from '#/common/helpers/logging/trace-log.js'
 import {
   findProject,
   findRepository,
@@ -54,20 +55,27 @@ export function requireUser(request) {
 export function requireDashboardAdmin(request) {
   const user = requireUser(request)
   if (!isDashboardAdmin(user)) {
-    logDenied(request, user, 'admin-role')
+    logDenied(request, 'admin-role')
     throw Boom.forbidden('Admin role required')
   }
   return { user }
 }
 
-function logDenied(request, user, reason) {
-  request.logger?.warn(
-    {
-      event: { category: 'iam', action: 'access-denied', reason },
-      user: { id: user?.oid }
-    },
-    'Access denied'
-  )
+function logDenied(request, reason) {
+  logWarn({
+    logger: request.logger,
+    journey: 'AUTHORIZATION',
+    entity: 'PROJECT-ACCESS',
+    fn: 'logDenied',
+    message: 'FAILURE',
+    data: { reason },
+    event: {
+      category: 'iam',
+      action: 'project-access',
+      outcome: 'failure',
+      reason
+    }
+  })
 }
 
 /**
@@ -83,11 +91,11 @@ export function assertProjectRole(
   const user = requireUser(request)
   const role = resolveProjectRole(user, project)
   if (!role) {
-    logDenied(request, user, 'project')
+    logDenied(request, 'project')
     throw Boom.notFound(`Project '${project?.slug}' not found`)
   }
   if (!hasRole(role, minimum)) {
-    logDenied(request, user, 'project-role')
+    logDenied(request, 'project-role')
     throw Boom.forbidden('Project admin role required')
   }
   return { user, role }
@@ -118,7 +126,7 @@ export async function assertRepositoryRole(
   }
   const user = requireUser(request)
   if (!isDashboardAdmin(user)) {
-    logDenied(request, user, 'repository')
+    logDenied(request, 'repository')
     throw Boom.notFound(`Repository '${repository}' not found`)
   }
   return { user, role: PROJECT_ROLES.dashboardAdmin, project: null }

@@ -35,6 +35,7 @@ GitHub Actions --POST--> mmo-cr-copilot-dashboard --POST--> mmo-cr-copilot-backe
   - [Docker Compose](#docker-compose)
   - [Dependabot](#dependabot)
   - [SonarCloud](#sonarcloud)
+- [Logging](#logging)
 - [Licence](#licence)
   - [About the licence](#about-the-licence)
 
@@ -42,7 +43,7 @@ GitHub Actions --POST--> mmo-cr-copilot-dashboard --POST--> mmo-cr-copilot-backe
 
 ### Node.js
 
-Please install [Node.js](http://nodejs.org/) `>= v24` and [npm](https://nodejs.org/) `>= v11`. You will find it
+Please install [Node.js](http://nodejs.org/) `>= v26` and [npm](https://nodejs.org/) `>= v11`. You will find it
 easier to use the Node Version Manager [nvm](https://github.com/creationix/nvm)
 
 To use the correct version of Node.js for this application, via nvm:
@@ -146,6 +147,9 @@ git config --global core.autocrlf false
 | `GET/PUT: /api/projects/{slug}/jira/workflow`                                      | The project's Jira workflow stages (Project or Dashboard Admin)       |
 | `GET: /api/projects/{slug}/jira/statuses`                                          | Jira statuses seen, detected and live (Project or Dashboard Admin)    |
 | `PUT: /api/projects/{slug}/sprint-calendar`                                        | Set the sprint length and a sprint start (Project or Dashboard Admin) |
+| `GET: /api/projects/{slug}/sprints?count=`                                         | Sprints, newest first: from the Jira board, else the fixed period     |
+| `GET: /api/projects/{slug}/jira/boards`                                            | Jira scrum boards of the project (Project or Dashboard Admin)         |
+| `PUT: /api/projects/{slug}/jira/board`                                             | Choose the sprint board, or `null` for a fixed period (admin)         |
 | Every route except `GET /health`, `POST /api/payloads`, `POST /api/survival` and   |
 | `GET /api/ingest/repositories/{fullName}` requires a valid Entra access token. See |
 | [Authentication](#authentication).                                                 |
@@ -163,6 +167,17 @@ anyone else gets `403` (Project User) or `404`. Each change is audited as `repos
 that writes the key: `PUT /api/repositories/{fullName}` ignores a `sonarProjectKey` in its body and
 keeps the stored key when a repository is re-mapped. See
 [ADR 0010](docs/adr/0010-project-slug-jira-key-and-sonar-mapping.md).
+
+`GET /api/projects/{slug}/sprints` returns `{ source, board, sprints }`. `source` is `jira` (with
+`board: { id, label }`) or `cadence` (`board: null`); each sprint is
+`{ id, index, label, start, end, state }` with `state` `active`, `closed`, `gap` (a "Between sprints"
+window) or `cadence`. A single Jira scrum board is detected automatically; a project admin can choose
+another board, or `null` for the fixed sprint period, with `PUT /api/projects/{slug}/jira/board`
+(`{ "boardId": 7 }`; `400` unless it is a scrum board of the project, `502` when Jira fails). Both
+`jira/*` routes are for a Project Admin or Dashboard Admin. Sprints are cached in `jira-sprints` for
+10 minutes. Sprints from Jira need the **Browse projects** permission; a scoped token needs
+`read:board-scope:jira-software`, `read:project:jira` and `read:sprint:jira-software`. See
+[ADR 0016](docs/adr/0016-sprints-from-jira-boards.md).
 
 The Jira workflow endpoints are for a Project Admin of that project or a Dashboard Admin (`403` for a
 Project User, `404` otherwise) and return `422` when the project has no Jira key. With no saved
@@ -345,7 +360,7 @@ Helper methods are also available in `/src/helpers/mongo-lock.js`.
 
 We are using forward-proxy which is set up by default. Services are automatically configured with the proxy environment variables when deployed.
 
-Node.js 24 uses these variables to route outbound HTTP(S) requests through the proxy:
+Node.js 26 uses these variables to route outbound HTTP(S) requests through the proxy:
 
 NODE_USE_ENV_PROXY=1
 HTTPS_PROXY=...
@@ -391,6 +406,43 @@ the [.github/example.dependabot.yml](.github/example.dependabot.yml) to `.github
 ### SonarCloud
 
 Instructions for setting up SonarCloud can be found in [sonar-project.properties](./sonar-project.properties)
+
+## Logging
+
+Every server log line goes through `src/common/helpers/logging/trace-log.js` (`logInfo`, `logWarn`, `logDebug`,
+`logError`). Each line is written as `[JOURNEY][REFERENCE][ENTITY][JS_FUNCTION][MESSAGE][data]`, plus optional
+ECS `event.*` fields that CDP keeps searchable in OpenSearch:
+
+```js
+logWarn({
+  logger: request.logger,
+  journey: 'AUTHENTICATION',
+  entity: 'TOKEN',
+  fn: 'authenticate',
+  message: 'FAILURE',
+  event: {
+    category: 'authentication',
+    action: 'token-validation',
+    outcome: 'failure',
+    reason: 'expired'
+  }
+})
+```
+
+- Never log personal data or secrets: no Entra `oid`, `user` object, name, email, GitHub login, token, claim or
+  body. Trace a request by `trace.id`.
+- Keep tokens clear of CDP's masking keywords (`user`, `name`, `address`, `street`, `postcode`, `pass`, `card`, ...).
+  `log-structure.cdp.test.js` replays them through CDP's own pipeline and fails the build if CDP would mask one.
+- Errors go in `error`. They are masked by `safe-error.js` before they reach the ECS `error.*` fields.
+- App, request and audit logs share one stdout destination.
+
+To see what CDP would store in OpenSearch for your local logs:
+
+```bash
+LOG_FORMAT=ecs npm run dev | npx @defra/cdp-log-pipeline --explain
+```
+
+See [ADR 0015](docs/adr/0015-cdp-safe-structured-logging.md).
 
 ## Licence
 

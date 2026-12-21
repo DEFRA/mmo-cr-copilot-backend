@@ -1,0 +1,17 @@
+{
+  "schema": "ai-attribution-file/2",
+  "path": "src/services/jira.js",
+  "added": 76,
+  "counts": {
+    "aiCompletion": 0,
+    "aiChat": 0,
+    "aiAgent": 0,
+    "aiModified": 0,
+    "pasted": 0,
+    "typed": 0,
+    "untracked": 76
+  },
+  "ranges": {
+    "untracked": "1,52,124-137,294-307,341,346,350-363,429,436-439,441,443-452,454-456,458-459,461-467,512-513"
+  }
+}

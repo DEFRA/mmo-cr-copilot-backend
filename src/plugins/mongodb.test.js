@@ -188,10 +188,12 @@ describe('#mongoDb', () => {
         migrations.createSonarKeyIndex(db, logger)
       ).resolves.toBeUndefined()
 
-      expect(logger.warn).toHaveBeenCalledWith(
-        { error: { code: 11000 } },
-        'Could not create unique index on repository SonarCloud keys; resolve duplicate keys'
+      const [fields, message] = logger.warn.mock.calls[0]
+      expect(message).toMatch(
+        /^\[MONGO-DB\]\[SONAR-KEY-INDEX\]\[createSonarKeyIndex\]\[FAILURE\]/
       )
+      expect(message).toContain('11000')
+      expect(fields.event.reason).toBe('duplicate-key')
       expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('SECRET_DUP')
       const names = (await repositories().indexes()).map((index) => index.name)
       expect(names).not.toContain('sonarProjectKey_unique')

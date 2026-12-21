@@ -1,5 +1,6 @@
 import Boom from '@hapi/boom'
 
+import { logInfo } from '#/common/helpers/logging/trace-log.js'
 import { loadProject, PROJECT_ROLES } from '#/common/helpers/project-access.js'
 import { AUDIT_ACTIONS, AUDIT_ENTITIES } from '#/schemas/audit-log.js'
 import {
@@ -14,6 +15,9 @@ import {
   listPersonaMappings,
   upsertPersonaMapping
 } from '#/services/persona-mappings.js'
+
+const LOG_JOURNEY = 'PERSONA-MAPPING'
+const LOG_ENTITY = 'PERSONA-MAPPING'
 
 const statusNoContent = 204
 const handleParams = projectSlugParamSchema.concat(githubHandleParamSchema)
@@ -73,9 +77,16 @@ export const personaMappings = [
         request.logger
       )
 
-      request.logger.info(
-        `Set persona '${persona}' for GitHub handle '${githubHandle}' in ${project.slug}`
-      )
+      logInfo({
+        logger: request.logger,
+        journey: LOG_JOURNEY,
+        reference: project.slug,
+        entity: LOG_ENTITY,
+        fn: 'handler',
+        message: 'SUCCESS',
+        data: { persona },
+        event: { category: 'api', action: 'persona-set', outcome: 'success' }
+      })
 
       return h.response(mapping)
     }
@@ -118,9 +129,19 @@ export const personaMappings = [
         request.logger
       )
 
-      request.logger.info(
-        `Removed persona mapping for GitHub handle '${githubHandle}' in ${project.slug}`
-      )
+      logInfo({
+        logger: request.logger,
+        journey: LOG_JOURNEY,
+        reference: project.slug,
+        entity: LOG_ENTITY,
+        fn: 'handler',
+        message: 'REMOVED',
+        event: {
+          category: 'api',
+          action: 'persona-remove',
+          outcome: 'success'
+        }
+      })
 
       return h.response().code(statusNoContent)
     }

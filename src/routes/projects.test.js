@@ -526,13 +526,34 @@ describe('#projects routes', () => {
       expect(audit.before).toMatchObject({ jiraKey: 'PUTT' })
     })
 
-    test('Should keep a board sent with a changed Jira key', async () => {
+    test('Should ignore a board sent with a changed Jira key', async () => {
       const { statusCode, result } = await update('PUTT', {
         jira: { projectKeys: ['OTHR'], boardId: 12 }
       })
 
       expect(statusCode).toBe(200)
-      expect(result.jira).toMatchObject({ projectKeys: ['OTHR'], boardId: 12 })
+      expect(result.jira.boardId).toBeUndefined()
+    })
+
+    test('Should reset the board with a changed Jira key', async () => {
+      await db.collection(PROJECTS_COLLECTION).updateOne(
+        { slug: 'PUTT' },
+        {
+          $set: {
+            'jira.boardId': 7,
+            'jira.boardLabel': 'Old board',
+            'jira.boardSource': 'admin'
+          }
+        }
+      )
+
+      const { result } = await update('PUTT', {
+        jira: { projectKeys: ['OTHR'] }
+      })
+
+      expect(result.jira).not.toHaveProperty('boardId')
+      expect(result.jira).not.toHaveProperty('boardLabel')
+      expect(result.jira).not.toHaveProperty('boardSource')
     })
 
     test('Should accept the same Jira key again', async () => {
@@ -647,7 +668,7 @@ describe('#projects routes', () => {
 
       const { statusCode } = await update('PUTT', {
         jira: {
-          boardId: 7,
+          storyPointsField: 'customfield_10028',
           statusMapping: { Done: 'waiting' },
           detectedStatuses: [],
           lastSyncedAt: '2020-01-01T00:00:00.000Z'
@@ -660,7 +681,8 @@ describe('#projects routes', () => {
         .findOne({ slug: 'PUTT' })
       expect(stored.jira).toEqual({
         projectKeys: ['PUTT'],
-        boardId: 7,
+        storyPointsField: 'customfield_10028',
+        storyPointsFieldSource: 'admin',
         lastSyncedAt,
         statusMapping: { Done: 'done' },
         detectedStatuses: ['Done']
@@ -793,7 +815,324 @@ describe('#projects routes', () => {
         headers: adminHeaders
       })
       expect(statusCode).toBe(200)
+      expect(result.source).toBe('cadence')
+      expect(result.board).toBeNull()
       expect(result.sprints).toHaveLength(3)
+      expect(result.sprints[0]).toMatchObject({ id: null, state: 'cadence' })
+    })
+  })
+
+  describe('Jira sprint source', () => {
+    const realJira = () => server.jira
+    let original
+    const board = (id, label = `Board ${id}`) => ({ id, label })
+    const stubJira = (over = {}) => {
+      server.jira = {
+        isConfigured: () => true,
+        discoverBoards: vi.fn(async () => [board(7, 'ALPH board')]),
+        getBoard: vi.fn(async (id) => ({
+          ...board(id, 'ALPH board'),
+          type: 'scrum'
+        })),
+        getBoardSprints: vi.fn(async () => []),
+        ...over
+      }
+    }
+    const boards = (headers) =>
+      server.inject({
+        url: '/api/projects/ALPH/jira/boards',
+        headers
+      })
+    const putBoard = (headers, payload) =>
+      server.inject({
+        method: 'PUT',
+        url: '/api/projects/ALPH/jira/board',
+        headers,
+        payload
+      })
+    const stored = async () =>
+      (await db.collection(PROJECTS_COLLECTION).findOne({ slug: 'ALPH' })).jira
+
+    beforeAll(() => {
+      original = realJira()
+    })
+
+    afterEach(() => {
+      server.jira = original
+    })
+
+    beforeEach(async () => {
+      await db.collection('jira-sprints').deleteMany({})
+      await db.collection('audit-logs').deleteMany({})
+      await db.collection(PROJECTS_COLLECTION).insertOne({
+        slug: 'ALPH',
+        name: 'Alpha',
+        type: 'ai-adopted',
+        jira: { projectKeys: ['ALPH'] },
+        archivedAt: null
+      })
+      await grantAccess(db, 'ALPH')
+    })
+
+    describe('GET /api/projects/{slug}/jira/boards', () => {
+      test('Should list the discovered boards for a project or dashboard admin', async () => {
+        stubJira()
+
+        const asProject = await boards(projectAdminHeaders)
+        const asAdmin = await boards(adminHeaders)
+
+        expect(asProject.statusCode).toBe(200)
+        expect(asProject.result).toEqual({ boards: [board(7, 'ALPH board')] })
+        expect(asAdmin.statusCode).toBe(200)
+      })
+
+      test('Should refuse a project user', async () => {
+        stubJira()
+
+        expect((await boards(projectUserHeaders)).statusCode).toBe(403)
+      })
+
+      test('Should return no boards when Jira is not configured or the project has no key', async () => {
+        stubJira({ isConfigured: () => false })
+        const off = await boards(adminHeaders)
+        stubJira()
+        await db
+          .collection(PROJECTS_COLLECTION)
+          .updateOne({ slug: 'ALPH' }, { $set: { 'jira.projectKeys': [] } })
+        const keyless = await boards(adminHeaders)
+
+        expect(off.result).toEqual({ boards: [] })
+        expect(keyless.result).toEqual({ boards: [] })
+      })
+
+      test('Should return 502 when Jira fails', async () => {
+        stubJira({
+          discoverBoards: vi.fn(async () => {
+            throw new Error('down')
+          })
+        })
+
+        const { statusCode, result } = await boards(adminHeaders)
+
+        expect(statusCode).toBe(502)
+        expect(result.message).toBe('Jira boards are unavailable')
+      })
+    })
+
+    describe('PUT /api/projects/{slug}/jira/board', () => {
+      test('Should set a scrum board of the project, audit it and refresh its sprints', async () => {
+        stubJira()
+
+        const { statusCode, result } = await putBoard(projectAdminHeaders, {
+          boardId: 7
+        })
+
+        expect(statusCode).toBe(200)
+        expect(result.role).toBeDefined()
+        expect(result.jira).toMatchObject({
+          boardId: 7,
+          boardLabel: 'ALPH board',
+          boardSource: 'admin'
+        })
+        const audit = await db
+          .collection('audit-logs')
+          .findOne({ action: 'sprint-source.updated', entityId: 'ALPH' })
+        expect(audit).toMatchObject({
+          entity: 'sprint-source',
+          summary: 'Sprint source for ALPH changed',
+          before: { boardId: null, boardSource: null },
+          after: { boardId: 7, boardSource: 'admin' }
+        })
+        await vi.waitFor(() =>
+          expect(server.jira.getBoardSprints).toHaveBeenCalledWith(7)
+        )
+      })
+
+      test('Should survive a failed background sprint refresh', async () => {
+        stubJira({
+          getBoardSprints: vi.fn(async () => {
+            throw new Error('down')
+          })
+        })
+
+        const { statusCode } = await putBoard(adminHeaders, { boardId: 7 })
+
+        expect(statusCode).toBe(200)
+        await vi.waitFor(() =>
+          expect(server.jira.getBoardSprints).toHaveBeenCalled()
+        )
+      })
+
+      test('Should reject a kanban board', async () => {
+        stubJira({
+          getBoard: vi.fn(async (id) => ({ ...board(id), type: 'kanban' }))
+        })
+
+        const { statusCode, result } = await putBoard(adminHeaders, {
+          boardId: 7
+        })
+
+        expect(statusCode).toBe(400)
+        expect(result.message).toBe(
+          'That board is not a scrum board of this project'
+        )
+        expect(await stored()).not.toHaveProperty('boardId')
+      })
+
+      test('Should reject a board that is not one of the project boards', async () => {
+        stubJira()
+
+        const { statusCode } = await putBoard(adminHeaders, { boardId: 99 })
+
+        expect(statusCode).toBe(400)
+      })
+
+      test('Should reject a board Jira does not know, but report other Jira errors as 502', async () => {
+        stubJira({
+          getBoard: vi.fn(async () => {
+            throw Object.assign(new Error('Not found'), { status: 404 })
+          })
+        })
+        const missing = await putBoard(adminHeaders, { boardId: 7 })
+        stubJira({
+          getBoard: vi.fn(async () => {
+            throw new Error('down')
+          })
+        })
+        const down = await putBoard(adminHeaders, { boardId: 7 })
+
+        expect(missing.statusCode).toBe(400)
+        expect(down.statusCode).toBe(502)
+      })
+
+      test('Should reject a board when Jira is not configured', async () => {
+        stubJira({ isConfigured: () => false, getBoard: async () => null })
+
+        expect((await putBoard(adminHeaders, { boardId: 7 })).statusCode).toBe(
+          400
+        )
+      })
+
+      test('Should clear the board and use a fixed period with null', async () => {
+        stubJira()
+        await putBoard(adminHeaders, { boardId: 7 })
+
+        const { statusCode, result } = await putBoard(adminHeaders, {
+          boardId: null
+        })
+
+        expect(statusCode).toBe(200)
+        expect(result.jira.boardSource).toBe('none')
+        expect(await stored()).toEqual({
+          projectKeys: ['ALPH'],
+          boardSource: 'none'
+        })
+        const audit = await db
+          .collection('audit-logs')
+          .findOne({ action: 'sprint-source.updated', 'after.boardId': null })
+        expect(audit.before).toEqual({ boardId: 7, boardSource: 'admin' })
+        expect(audit.after).toEqual({ boardId: null, boardSource: 'none' })
+      })
+
+      test('Should refuse a project user, an outsider and a bad payload', async () => {
+        stubJira()
+
+        expect(
+          (await putBoard(projectUserHeaders, { boardId: 7 })).statusCode
+        ).toBe(403)
+        expect(
+          (await putBoard(outsiderHeaders, { boardId: 7 })).statusCode
+        ).toBe(404)
+        expect((await putBoard(adminHeaders, { boardId: 0 })).statusCode).toBe(
+          400
+        )
+        expect((await putBoard(adminHeaders, {})).statusCode).toBe(400)
+      })
+    })
+
+    describe('GET /api/projects/{slug}/sprints with a board', () => {
+      test('Should serve Jira sprints from the cache', async () => {
+        stubJira({
+          getBoardSprints: vi.fn(async () => [
+            {
+              id: 3,
+              name: 'ALPH Sprint 3',
+              state: 'active',
+              originBoardId: 7,
+              startDate: new Date(Date.now() - 86_400_000).toISOString(),
+              endDate: new Date(Date.now() + 86_400_000).toISOString()
+            }
+          ])
+        })
+        await putBoard(adminHeaders, { boardId: 7 })
+
+        const first = await server.inject({
+          url: '/api/projects/ALPH/sprints?count=2',
+          headers: projectUserHeaders
+        })
+        const second = await server.inject({
+          url: '/api/projects/ALPH/sprints?count=2',
+          headers: projectUserHeaders
+        })
+
+        expect(first.result.source).toBe('jira')
+        expect(first.result.board).toEqual({ id: 7, label: 'ALPH board' })
+        expect(first.result.sprints[0]).toMatchObject({
+          id: 3,
+          state: 'active',
+          label: 'ALPH Sprint 3'
+        })
+        expect(second.result.source).toBe('jira')
+        await vi.waitFor(() =>
+          expect(server.jira.getBoardSprints).toHaveBeenCalledTimes(1)
+        )
+      })
+    })
+
+    describe('Board detection after create and key change', () => {
+      test('Should detect a single board after a Jira key change', async () => {
+        stubJira({ discoverBoards: vi.fn(async () => [board(9, 'New board')]) })
+
+        const { statusCode } = await server.inject({
+          method: 'PUT',
+          url: '/api/projects/ALPH',
+          headers: adminHeaders,
+          payload: { jira: { projectKeys: ['NEWK'] } }
+        })
+
+        expect(statusCode).toBe(200)
+        await vi.waitFor(async () =>
+          expect(await stored()).toMatchObject({
+            boardId: 9,
+            boardLabel: 'New board',
+            boardSource: 'detected'
+          })
+        )
+      })
+
+      test('Should detect a single board after a project is created', async () => {
+        stubJira({ discoverBoards: vi.fn(async () => [board(4, 'Fresh')]) })
+
+        const { statusCode } = await server.inject({
+          method: 'POST',
+          url: '/api/projects',
+          headers: adminHeaders,
+          payload: {
+            slug: 'FRSH',
+            name: 'Fresh',
+            type: 'ai-native',
+            jira: { projectKeys: ['FRSH'] }
+          }
+        })
+
+        expect(statusCode).toBe(201)
+        await vi.waitFor(async () =>
+          expect(
+            (await db.collection(PROJECTS_COLLECTION).findOne({ slug: 'FRSH' }))
+              .jira.boardId
+          ).toBe(4)
+        )
+      })
     })
   })
 

@@ -1,5 +1,6 @@
 import { DAY_MS, HOUR_MS } from '#/common/helpers/time.js'
 import { DEFAULT_SPRINT_LENGTH_DAYS } from '#/schemas/project.js'
+import { loadCachedSprints, startedSprints } from '#/services/jira-sprints.js'
 import { findProject } from '#/services/projects.js'
 import { PAYLOADS_COLLECTION } from '#/services/payloads.js'
 import { listSurvival } from '#/services/survival.js'
@@ -347,12 +348,31 @@ export async function computeCodeChurn(
 }
 
 // Own baseline: the project's first N sprints of activity (ADR 0004).
-function ownBaseline(project, all, inWindow, time, baselineSprintCount) {
+// The end of the Nth Jira sprint starting at or after the first PR, or null when the board has fewer.
+function jiraBaselineEnd(jiraSprints, firstPrTime, baselineSprintCount) {
+  const nth = startedSprints(jiraSprints).filter(
+    (sprint) => sprint.startDate.getTime() >= firstPrTime
+  )[Number(baselineSprintCount) - 1]
+  const end = nth && (nth.completeDate ?? nth.endDate)
+  return end ? end.getTime() : null
+}
+
+function ownBaseline(
+  project,
+  all,
+  inWindow,
+  time,
+  baselineSprintCount,
+  jiraSprints = []
+) {
   const cadenceMs =
     (project.sprintCalendar?.cadenceDays ?? DEFAULT_SPRINT_LENGTH_DAYS) * DAY_MS
-  const baselineEnd = all.length
-    ? time(all[0]) + Number(baselineSprintCount) * cadenceMs
-    : 0
+  let baselineEnd = 0
+  if (all.length) {
+    baselineEnd =
+      jiraBaselineEnd(jiraSprints, time(all[0]), baselineSprintCount) ??
+      time(all[0]) + Number(baselineSprintCount) * cadenceMs
+  }
   const cycles = (prs) => prs.map(codingCycleHours).filter(positive)
   const baselineCycles = cycles(all.filter((p) => time(p) < baselineEnd))
   const currentCycles = cycles(inWindow.filter((p) => time(p) >= baselineEnd))
@@ -413,6 +433,11 @@ export async function computeAiNativeDeliveryLeverage(
       (!to || time(p) < new Date(to).getTime())
   )
 
+  // The cache only: no Jira call is made here.
+  const jiraSprints = project.jira?.boardId
+    ? await loadCachedSprints(db, project.jira.boardId)
+    : []
+
   const complexityWeightedThroughput = inWindow
     .filter((p) => p.prMergedAt)
     .reduce(
@@ -431,7 +456,14 @@ export async function computeAiNativeDeliveryLeverage(
   return {
     projectSlug,
     projectType: project.type,
-    ownBaseline: ownBaseline(project, all, inWindow, time, baselineSprintCount),
+    ownBaseline: ownBaseline(
+      project,
+      all,
+      inWindow,
+      time,
+      baselineSprintCount,
+      jiraSprints
+    ),
     complexityWeightedThroughput,
     mergedPullRequests: inWindow.filter((p) => p.prMergedAt).length,
     deliveryQuality: {

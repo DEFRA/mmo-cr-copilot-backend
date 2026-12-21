@@ -17,8 +17,8 @@ export const JIRA_KEY_REQUIRED_MESSAGE =
 const MAX_SONAR_KEY_LENGTH = 255
 const MAX_PROJECT_NAME_LENGTH = 200
 const MAX_SPRINT_LENGTH_DAYS = 30
-const DEFAULT_SPRINT_LENGTH_DAYS = 14
-const DEFAULT_SPRINT_ANCHOR = '2026-07-08T00:00:00.000Z'
+export const DEFAULT_SPRINT_LENGTH_DAYS = 14
+export const DEFAULT_SPRINT_ANCHOR = '2026-07-08T00:00:00.000Z'
 const MAX_SPRINT_COUNT = 50
 const DEFAULT_SPRINT_COUNT = 5
 const MAX_PR_JIRA_KEYS = 20
@@ -77,8 +77,7 @@ export const projectCreateSchema = Joi.object({
     projectKeys: jiraProjectKeys.default([]),
     storyPointsField: Joi.string()
       .pattern(STORY_POINTS_FIELD_PATTERN)
-      .optional(),
-    boardId: Joi.number().integer().positive().optional()
+      .optional()
   }).default()
 }).options({ stripUnknown: true })
 
@@ -94,8 +93,7 @@ export const projectUpdateSchema = Joi.object({
     storyPointsField: Joi.string()
       .pattern(STORY_POINTS_FIELD_PATTERN)
       .allow(null)
-      .optional(),
-    boardId: Joi.number().integer().positive().optional()
+      .optional()
   }).optional()
 }).options({ stripUnknown: true })
 
@@ -150,6 +148,11 @@ export const projectSprintsQuerySchema = Joi.object({
 export const sprintCalendarSchema = Joi.object({
   cadenceDays: sprintLength.required(),
   anchorDate: Joi.date().iso().required()
+}).options({ stripUnknown: true })
+
+// The board is set only through the sprint-source route; null means a fixed sprint period.
+export const sprintSourceSchema = Joi.object({
+  boardId: Joi.number().integer().positive().allow(null).required()
 }).options({ stripUnknown: true })
 
 export const JIRA_ISSUE_KEY_PATTERN = /^[A-Z][A-Z0-9_]+-\d+$/

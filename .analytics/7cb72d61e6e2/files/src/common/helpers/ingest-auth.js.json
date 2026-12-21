@@ -1,0 +1,17 @@
+{
+  "schema": "ai-attribution-file/2",
+  "path": "src/common/helpers/ingest-auth.js",
+  "added": 28,
+  "counts": {
+    "aiCompletion": 0,
+    "aiChat": 0,
+    "aiAgent": 0,
+    "aiModified": 0,
+    "pasted": 0,
+    "typed": 0,
+    "untracked": 28
+  },
+  "ranges": {
+    "untracked": "3,18-31,36-48"
+  }
+}

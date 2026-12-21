@@ -1,5 +1,6 @@
 import Boom from '@hapi/boom'
 
+import { logWarn } from '#/common/helpers/logging/trace-log.js'
 import { JIRA_PROJECT_KEY_PATTERN } from '#/schemas/project.js'
 import { loadScopedIssues } from '#/services/jira-scope.js'
 import { PROJECTS_COLLECTION } from '#/services/projects.js'
@@ -102,10 +103,21 @@ export async function detectProjectStatuses(client, project, logger) {
     }
     return [...detected.values()].slice(0, MAX_DETECTED_STATUSES)
   } catch (err) {
-    logger.warn(
-      { err },
-      `Could not detect Jira statuses for project ${project?.slug}`
-    )
+    logWarn({
+      logger,
+      journey: 'JIRA-WORKFLOW',
+      reference: project?.slug,
+      entity: 'JIRA-STATUSES',
+      fn: 'detectProjectStatuses',
+      message: 'FAILURE',
+      data: { errorCode: err?.code ?? err?.name },
+      event: {
+        category: 'api',
+        action: 'jira-status-detect',
+        outcome: 'failure',
+        reason: 'detect-failed'
+      }
+    })
     return null
   }
 }
@@ -148,7 +160,21 @@ async function liveJiraStatuses(project, client, logger) {
     const statuses = await statusesForKeys(client, project)
     return { jiraConfigured: true, jiraAvailable: true, statuses }
   } catch (err) {
-    logger.warn({ err }, 'Jira project statuses unavailable')
+    logWarn({
+      logger,
+      journey: 'JIRA-WORKFLOW',
+      reference: project?.slug,
+      entity: 'JIRA-STATUSES',
+      fn: 'liveJiraStatuses',
+      message: 'FAILURE',
+      data: { errorCode: err?.code ?? err?.name },
+      event: {
+        category: 'api',
+        action: 'jira-status-fetch',
+        outcome: 'failure',
+        reason: 'statuses-unavailable'
+      }
+    })
     return { jiraConfigured: true, jiraAvailable: false, statuses: [] }
   }
 }

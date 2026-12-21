@@ -1,5 +1,6 @@
 import Boom from '@hapi/boom'
 
+import { logWarn } from '#/common/helpers/logging/trace-log.js'
 import { config } from '#/config.js'
 import { isTokenValid } from '#/common/helpers/verify-token.js'
 
@@ -14,16 +15,37 @@ export function requireIngestToken(request, h) {
   const expected = config.get('ingest.token')
 
   if (!expected) {
-    request.logger.warn(
-      'INGEST_TOKEN is not set — accepting ingest requests without authentication (local development only)'
-    )
+    logWarn({
+      logger: request.logger,
+      journey: 'INGEST',
+      entity: 'INGEST-AUTH',
+      fn: 'requireIngestToken',
+      message: 'SKIPPED',
+      data: { reason: 'token-not-configured' },
+      event: {
+        category: 'authentication',
+        action: 'ingest-auth',
+        outcome: 'unknown',
+        reason: 'token-not-configured'
+      }
+    })
     return h.continue
   }
 
   if (!isTokenValid(request.headers[INGEST_TOKEN_HEADER], expected)) {
-    request.logger.warn(
-      'Rejected ingest request with a missing or invalid token'
-    )
+    logWarn({
+      logger: request.logger,
+      journey: 'INGEST',
+      entity: 'INGEST-AUTH',
+      fn: 'requireIngestToken',
+      message: 'FAILURE',
+      event: {
+        category: 'authentication',
+        action: 'ingest-auth',
+        outcome: 'failure',
+        reason: 'invalid-token'
+      }
+    })
     throw Boom.unauthorized('Invalid ingest token')
   }
 

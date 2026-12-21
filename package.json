@@ -5,7 +5,7 @@
   "main": "src/index.js",
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "scripts": {
     "db:clear": "node scripts/clear-mock-data.js",
@@ -34,7 +34,7 @@
   "license": "OGL-UK-3.0",
   "dependencies": {
     "@aws-sdk/credential-providers": "3.1119.0",
-    "@defra/cdp-auditing": "0.6.1",
+    "@defra/cdp-auditing": "0.7.0",
     "@defra/cdp-metrics": "0.6.0",
     "@defra/hapi-secure-context": "0.4.0",
     "@defra/hapi-tracing": "1.30.0",
@@ -54,6 +54,7 @@
     "undici": "7.30.2"
   },
   "devDependencies": {
+    "@defra/cdp-log-pipeline": "0.1.0",
     "@vitest/coverage-v8": "4.1.12",
     "eslint": "9.39.5",
     "husky": "9.1.7",

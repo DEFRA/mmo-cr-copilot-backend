@@ -13,7 +13,8 @@ export const AUDIT_ENTITIES = {
   personaMapping: 'persona-mapping',
   repositoryMapping: 'repository-mapping',
   roleMapping: 'role-mapping',
-  sprintCalendar: 'sprint-calendar'
+  sprintCalendar: 'sprint-calendar',
+  sprintSource: 'sprint-source'
 }
 
 export const AUDIT_ACTIONS = {
@@ -27,7 +28,8 @@ export const AUDIT_ACTIONS = {
   roleMappingCreated: 'role-mapping.created',
   roleMappingUpdated: 'role-mapping.updated',
   roleMappingDeleted: 'role-mapping.deleted',
-  sprintCalendarUpdated: 'sprint-calendar.updated'
+  sprintCalendarUpdated: 'sprint-calendar.updated',
+  sprintSourceUpdated: 'sprint-source.updated'
 }
 
 const MAX_PAGE_SIZE = 200

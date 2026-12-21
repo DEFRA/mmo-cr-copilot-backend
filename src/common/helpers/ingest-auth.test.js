@@ -18,9 +18,11 @@ describe('#requireIngestToken', () => {
       const request = createRequest()
 
       expect(requireIngestToken(request, h)).toBe(h.continue)
-      expect(request.logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining('INGEST_TOKEN is not set')
+      const [fields, message] = request.logger.warn.mock.calls[0]
+      expect(message).toMatch(
+        /^\[INGEST\]\[INGEST-AUTH\]\[requireIngestToken\]\[SKIPPED\]/
       )
+      expect(fields.event.reason).toBe('token-not-configured')
     })
   })
 
@@ -44,9 +46,15 @@ describe('#requireIngestToken', () => {
       expect(() => requireIngestToken(request, h)).toThrow(
         Boom.unauthorized('Invalid ingest token')
       )
-      expect(request.logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining('missing or invalid token')
+      const [fields, message] = request.logger.warn.mock.calls[0]
+      expect(message).toMatch(
+        /^\[INGEST\]\[INGEST-AUTH\]\[requireIngestToken\]\[FAILURE\]/
       )
+      expect(fields.event).toMatchObject({
+        category: 'authentication',
+        outcome: 'failure',
+        reason: 'invalid-token'
+      })
     })
 
     test('Should reject a request with an incorrect token', () => {

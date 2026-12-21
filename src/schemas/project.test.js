@@ -71,9 +71,17 @@ describe('#project schemas', () => {
 
   describe('#projectUpdateSchema', () => {
     test('Should add no Jira defaults to a partial update', () => {
+      const { value } = projectUpdateSchema.validate({
+        jira: { storyPointsField: 'customfield_10028' }
+      })
+
+      expect(value).toEqual({ jira: { storyPointsField: 'customfield_10028' } })
+    })
+
+    test('Should strip a board, which only the sprint-source route sets', () => {
       const { value } = projectUpdateSchema.validate({ jira: { boardId: 3 } })
 
-      expect(value).toEqual({ jira: { boardId: 3 } })
+      expect(value).toEqual({ jira: {} })
     })
 
     test('Should strip sync-owned Jira fields', () => {

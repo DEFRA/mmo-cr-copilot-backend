@@ -1,6 +1,7 @@
 import Joi from 'joi'
 import Boom from '@hapi/boom'
 
+import { logInfo } from '#/common/helpers/logging/trace-log.js'
 import { config } from '#/config.js'
 import {
   analyticsPayloadSchema,
@@ -58,9 +59,16 @@ export const payloads = [
         })
       }
 
-      request.logger.info(
-        `${stored ? 'Stored' : 'Ignored stale'} analytics payload for ${record.repository}#${record.prNumber} buildId=${record.buildId} schemaVersion=${record.schemaVersion}`
-      )
+      logInfo({
+        logger: request.logger,
+        journey: 'INGEST',
+        reference: `${record.repository}#${record.prNumber}`,
+        entity: 'ANALYTICS-PAYLOAD',
+        fn: 'handler',
+        message: stored ? 'STORED' : 'IGNORED-STALE',
+        data: { buildId: record.buildId, schemaVersion: record.schemaVersion },
+        event: { category: 'api', action: 'ingest', outcome: 'success' }
+      })
 
       return h
         .response({
@@ -149,9 +157,20 @@ export const payloads = [
           request.logger
         )
 
-        request.logger.info(
-          `Re-classified commit ${commit} on ${repository}#${prNumber} as '${classification}'`
-        )
+        logInfo({
+          logger: request.logger,
+          journey: 'RECLASSIFY',
+          reference: `${repository}#${prNumber}`,
+          entity: 'COMMIT-CLASSIFICATION',
+          fn: 'handler',
+          message: 'SUCCESS',
+          data: { classification },
+          event: {
+            category: 'api',
+            action: 'reclassify',
+            outcome: 'success'
+          }
+        })
       }
 
       return h.response({ status, payload })

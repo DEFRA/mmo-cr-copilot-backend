@@ -1,0 +1,17 @@
+{
+  "schema": "ai-attribution-file/2",
+  "path": "src/plugins/logger-options.test.js",
+  "added": 76,
+  "counts": {
+    "aiCompletion": 0,
+    "aiChat": 0,
+    "aiAgent": 0,
+    "aiModified": 0,
+    "pasted": 0,
+    "typed": 0,
+    "untracked": 76
+  },
+  "ranges": {
+    "untracked": "69-73,75-80,82-84,86-92,94-99,101-104,106-113,115-121,123-126,128-136,138-141,143-147,149-156"
+  }
+}

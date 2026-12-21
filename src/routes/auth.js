@@ -1,5 +1,6 @@
 import Boom from '@hapi/boom'
 
+import { logWarn } from '#/common/helpers/logging/trace-log.js'
 import { requireUser } from '#/common/helpers/project-access.js'
 
 function presentUser(user) {
@@ -17,18 +18,19 @@ export const authRoutes = [
       const user = requireUser(request)
       const hasAccess = user.roles.length > 0 || user.allowedProjects.length > 0
       if (!hasAccess) {
-        request.logger.warn(
-          {
-            event: {
-              category: 'authentication',
-              action: 'authorize',
-              outcome: 'failure',
-              reason: 'no-role-mapping'
-            },
-            user: { id: user.oid }
-          },
-          'Signed-in user has no role mapping'
-        )
+        logWarn({
+          logger: request.logger,
+          journey: 'AUTHORIZATION',
+          entity: 'ROLE-MAPPING',
+          fn: 'authorize',
+          message: 'FAILURE',
+          event: {
+            category: 'iam',
+            action: 'authorize',
+            outcome: 'failure',
+            reason: 'no-role-mapping'
+          }
+        })
         throw Boom.forbidden('No assigned roles in this application')
       }
       return h.response({ user: presentUser(user) })

@@ -1,6 +1,7 @@
 import Boom from '@hapi/boom'
 import Joi from 'joi'
 
+import { logError } from '#/common/helpers/logging/trace-log.js'
 import {
   assertRepositoryRole,
   projectRepositoryNames,
@@ -15,7 +16,20 @@ import { PROJECT_SLUG_PATTERN } from '#/schemas/project.js'
 
 // SonarCloud is a third party — surface its failures as a bad gateway.
 const upstreamFailure = (request, error, message) => {
-  request.logger.error({ err: error }, message)
+  logError({
+    logger: request.logger,
+    journey: 'SONAR',
+    entity: 'SONAR-PROXY',
+    fn: 'upstreamFailure',
+    message: 'FAILURE',
+    error,
+    event: {
+      category: 'api',
+      action: 'sonar-request',
+      outcome: 'failure',
+      reason: 'upstream-failure'
+    }
+  })
   return Boom.badGateway(message)
 }
 

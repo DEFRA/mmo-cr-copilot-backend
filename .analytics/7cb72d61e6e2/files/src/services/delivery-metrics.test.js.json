@@ -1,0 +1,23 @@
+{
+  "schema": "ai-attribution-file/2",
+  "path": "src/services/delivery-metrics.test.js",
+  "added": 52,
+  "counts": {
+    "aiCompletion": 0,
+    "aiChat": 0,
+    "aiAgent": 3,
+    "aiModified": 0,
+    "pasted": 0,
+    "typed": 0,
+    "untracked": 49
+  },
+  "ranges": {
+    "ai-agent": "619-620,623",
+    "untracked": "594-618,621,624-626,628-635,637,639-641,643-646,648,650-652"
+  },
+  "ai": [
+    [619, "a", "41570274", 0],
+    [620, "a", "40468717", 0],
+    [623, "a", "7e85f1a8", 0]
+  ]
+}

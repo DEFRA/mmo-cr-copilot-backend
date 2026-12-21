@@ -18,7 +18,8 @@ import {
   projectSlugParamSchema,
   projectSprintsQuerySchema,
   projectUpdateSchema,
-  sprintCalendarSchema
+  sprintCalendarSchema,
+  sprintSourceSchema
 } from '#/schemas/project.js'
 import { AUDIT_ACTIONS, AUDIT_ENTITIES } from '#/schemas/audit-log.js'
 import {
@@ -30,8 +31,16 @@ import {
   resolveProjectSprints,
   listProjects,
   setSprintCalendar,
+  setSprintSource,
   updateProject
 } from '#/services/projects.js'
+import {
+  discoverProjectBoards,
+  ensureProjectBoard
+} from '#/services/jira-boards.js'
+import { refreshSprintCache } from '#/services/jira-sprints.js'
+import { projectJiraKeys } from '#/services/jira-scope.js'
+import { logWarn } from '#/common/helpers/logging/trace-log.js'
 import { recordAuditEvent } from '#/services/audit-logs.js'
 import {
   deleteMappingsForProject,
@@ -75,6 +84,94 @@ async function auditProject(request, user, action, after, before) {
 // The project named in the path, if it exists and the caller may read it.
 async function readableProject(request) {
   return (await loadProject(request)).project
+}
+
+// Discovery never fails the request that triggered it.
+function detectBoardInBackground(request, project) {
+  void ensureProjectBoard({
+    db: request.db,
+    client: request.server.jira,
+    project,
+    logger: request.logger,
+    force: true
+  })
+}
+
+function refreshSprintsInBackground(request, boardId) {
+  refreshSprintCache({
+    db: request.db,
+    client: request.server.jira,
+    boardId
+  }).catch((err) => {
+    logWarn({
+      logger: request.logger,
+      journey: 'JIRA',
+      entity: 'BOARD-SPRINTS',
+      fn: 'refreshSprintsInBackground',
+      message: 'FAILURE',
+      data: { errorCode: err?.code ?? err?.name },
+      event: {
+        category: 'api',
+        action: 'jira-sprints',
+        outcome: 'failure',
+        reason: 'sprints-unavailable'
+      }
+    })
+  })
+}
+
+function logBoardsUnavailable(request, err) {
+  logWarn({
+    logger: request.logger,
+    journey: 'JIRA',
+    entity: 'BOARDS',
+    fn: 'logBoardsUnavailable',
+    message: 'FAILURE',
+    data: { errorCode: err?.code ?? err?.name },
+    event: {
+      category: 'api',
+      action: 'jira-boards',
+      outcome: 'failure',
+      reason: 'boards-unavailable'
+    }
+  })
+}
+
+const NOT_A_PROJECT_BOARD = 'That board is not a scrum board of this project'
+const HTTP_NOT_FOUND = 404
+
+async function discoverOrBadGateway(request, project) {
+  try {
+    return await discoverProjectBoards(
+      request.server.jira,
+      projectJiraKeys(project)
+    )
+  } catch (err) {
+    logBoardsUnavailable(request, err)
+    throw Boom.badGateway('Jira boards are unavailable')
+  }
+}
+
+// A board only the admin may choose: a scrum board of one of the project's Jira keys.
+async function verifyBoard(request, project, boardId) {
+  const jira = request.server.jira
+  try {
+    const board = await jira.getBoard(boardId)
+    const boards = await discoverProjectBoards(jira, projectJiraKeys(project))
+    if (board?.type !== 'scrum' || !boards.some((b) => b.id === boardId)) {
+      throw Boom.badRequest(NOT_A_PROJECT_BOARD)
+    }
+    return { id: board.id, label: board.label }
+  } catch (err) {
+    if (err.isBoom) {
+      throw err
+    }
+    if (err.status === HTTP_NOT_FOUND) {
+      throw Boom.badRequest(NOT_A_PROJECT_BOARD)
+    }
+    logBoardsUnavailable(request, err)
+    throw Boom.badGateway('Jira boards are unavailable')
+  }
 }
 
 const presentProject = (project, role) => ({ ...project, role })
@@ -193,6 +290,7 @@ export const projectsRoutes = [
       assertJiraKeyRule(null, request.payload)
       const project = await createProject(request.db, request.payload)
       invalidateRoleCache()
+      detectBoardInBackground(request, project)
       await auditProject(request, user, 'project.created', project, null)
       return h.response(project).code(statusCreated)
     }
@@ -231,6 +329,9 @@ export const projectsRoutes = [
         request.params.slug,
         request.payload
       )
+      if (request.payload.jira?.projectKeys !== undefined) {
+        detectBoardInBackground(request, project)
+      }
       await auditProject(request, user, 'project.updated', project, existing)
       return h.response(project)
     }
@@ -299,15 +400,12 @@ export const projectsRoutes = [
         throw Boom.notFound(`Project '${request.params.slug}' not found`)
       }
       assertProjectRole(request, project)
-      const sprints = await resolveProjectSprints(
-        project,
-        request.server.jira,
-        {
-          count: request.query?.count,
-          logger: request.logger
-        }
-      )
-      return h.response({ sprints })
+      const result = await resolveProjectSprints(project, request.server.jira, {
+        db: request.db,
+        count: request.query?.count,
+        logger: request.logger
+      })
+      return h.response(result)
     }
   },
   {
@@ -351,6 +449,68 @@ export const projectsRoutes = [
         },
         request.logger
       )
+      return h.response(presentProject(updated, role))
+    }
+  },
+  {
+    method: 'GET',
+    path: '/api/projects/{slug}/jira/boards',
+    options: { validate: { params: projectSlugParamSchema } },
+    handler: async (request, h) => {
+      const { project } = await loadProject(request, PROJECT_ROLES.admin)
+      if (
+        !request.server.jira?.isConfigured() ||
+        projectJiraKeys(project).length === 0
+      ) {
+        return h.response({ boards: [] })
+      }
+      return h.response({
+        boards: await discoverOrBadGateway(request, project)
+      })
+    }
+  },
+  {
+    method: 'PUT',
+    path: '/api/projects/{slug}/jira/board',
+    options: {
+      validate: {
+        params: projectSlugParamSchema,
+        payload: sprintSourceSchema
+      }
+    },
+    handler: async (request, h) => {
+      const { project, user, role } = await loadProject(
+        request,
+        PROJECT_ROLES.admin
+      )
+      const { boardId } = request.payload
+      const board =
+        boardId === null ? null : await verifyBoard(request, project, boardId)
+      const updated = await setSprintSource(request.db, project.slug, board)
+      if (!updated) {
+        throw Boom.notFound(`Project '${project.slug}' not found`)
+      }
+      const toAudit = (p) => ({
+        boardId: p.jira?.boardId ?? null,
+        boardSource: p.jira?.boardSource ?? null
+      })
+      await recordAuditEvent(
+        request.db,
+        {
+          action: AUDIT_ACTIONS.sprintSourceUpdated,
+          entity: AUDIT_ENTITIES.sprintSource,
+          entityId: project.slug,
+          projectSlug: project.slug,
+          summary: `Sprint source for ${project.slug} changed`,
+          before: toAudit(project),
+          after: toAudit(updated),
+          actor: actorOf(user)
+        },
+        request.logger
+      )
+      if (board) {
+        refreshSprintsInBackground(request, board.id)
+      }
       return h.response(presentProject(updated, role))
     }
   }

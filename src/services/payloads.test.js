@@ -196,6 +196,7 @@ describe('#payloads service', () => {
     })
 
     test('Should warn and store without sourceBranch when there is no history', async () => {
+      vi.spyOn(server.logger, 'isLevelEnabled').mockReturnValue(true)
       const warn = vi.spyOn(server.logger, 'warn')
       const payload = buildPayload()
       delete payload.sourceBranch
@@ -204,7 +205,12 @@ describe('#payloads service', () => {
 
       expect(record.sourceBranch).toBeUndefined()
       expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining('no previous message was found')
+        expect.objectContaining({
+          event: expect.objectContaining({ reason: 'source-branch-omitted' })
+        }),
+        expect.stringMatching(
+          /\[SOURCE-BRANCH\]\[withSourceBranch\]\[NOT-FOUND\]/
+        )
       )
     })
 

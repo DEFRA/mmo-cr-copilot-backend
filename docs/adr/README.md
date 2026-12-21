@@ -40,3 +40,5 @@ must be raised as a formal exception with DEFRA Delivery Architecture
 | [0012](0012-lazy-pr-scoped-jira-fetch.md)               | Lazy, PR-scoped Jira fetch                                   | Accepted          |
 | [0013](0013-editable-jira-project-key.md)               | Editable Jira project key                                    | Accepted          |
 | [0014](0014-accept-entra-v1-access-tokens.md)           | Accept Entra v1.0 access tokens                              | Accepted          |
+| [0015](0015-cdp-safe-structured-logging.md)             | CDP-safe structured traceable logging                        | Accepted          |
+| [0016](0016-sprints-from-jira-boards.md)                | Sprints from Jira boards                                     | Accepted          |

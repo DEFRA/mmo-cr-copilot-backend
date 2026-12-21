@@ -1,7 +1,32 @@
+import { logWarn } from '#/common/helpers/logging/trace-log.js'
 import { config } from '#/config.js'
 import { createLogger } from '#/common/helpers/logging/logger.js'
 import { createProxyDispatcher } from '#/common/helpers/proxy.js'
 import { trimTrailingSlashes } from '#/common/helpers/url.js'
+import {
+  BRANCH_METRIC_KEYS,
+  PR_METRIC_KEYS,
+  flattenMeasures,
+  historyMeasures,
+  mapGateStatus,
+  overviewMeasures,
+  ratingsFrom,
+  sonarDateTime
+} from '#/services/sonar-measures.js'
+
+export {
+  BRANCH_METRIC_KEYS,
+  PR_METRIC_KEYS,
+  overviewMeasures
+} from '#/services/sonar-measures.js'
+
+import {
+  SonarHttpError,
+  createSonarGet,
+  validateToken
+} from '#/services/sonar-http.js'
+
+const LOG_JOURNEY = 'SONAR'
 
 /**
  * SonarCloud read-only client.
@@ -14,52 +39,7 @@ import { trimTrailingSlashes } from '#/common/helpers/url.js'
  * an error. In both cases the dashboard simply hides the affected panel.
  */
 
-// Overall (whole-branch) metrics shown on a repository's main branch.
-export const BRANCH_METRIC_KEYS = [
-  'alert_status',
-  'reliability_rating',
-  'security_rating',
-  'sqale_rating',
-  'coverage',
-  'bugs',
-  'vulnerabilities',
-  'code_smells',
-  'security_hotspots',
-  'duplicated_lines_density',
-  'ncloc'
-]
-
-// New-code metrics — the meaningful figures for a single pull request.
-export const PR_METRIC_KEYS = [
-  'alert_status',
-  'reliability_rating',
-  'security_rating',
-  'sqale_rating',
-  'new_coverage',
-  'new_bugs',
-  'new_vulnerabilities',
-  'new_code_smells',
-  'new_violations',
-  'new_security_hotspots',
-  'new_duplicated_lines_density',
-  'new_lines',
-  'new_sqale_debt_ratio',
-  'new_software_quality_blocker_issues',
-  'new_software_quality_high_issues'
-]
-
-const RATING_LETTER = { 1: 'A', 2: 'B', 3: 'C', 4: 'D', 5: 'E' }
-
 const NOT_FOUND = 404
-const UNAUTHORISED = 401
-
-class SonarHttpError extends Error {
-  constructor(status, message) {
-    super(message)
-    this.name = 'SonarHttpError'
-    this.status = status
-  }
-}
 
 function isPlaceholder(value) {
   return value.includes('<') && value.includes('>')
@@ -89,84 +69,10 @@ export async function repositoryProjectKey(db, repository) {
   return repo?.sonarProjectKey || null
 }
 
-function toNumber(value) {
-  if (value == null) {
-    return null
-  }
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : null
-}
-
-function ratingLetter(value) {
-  return value == null ? null : (RATING_LETTER[Math.round(value)] ?? null)
-}
-
-/** Flattens a measures/component response into `{ metricKey: number|null }`. */
-function flattenMeasures(response) {
-  const measures = response?.component?.measures ?? []
-  return Object.fromEntries(
-    measures.map((measure) => {
-      const raw =
-        measure.value ?? measure.period?.value ?? measure.periods?.[0]?.value
-      return [
-        measure.metric,
-        measure.metric === 'alert_status' ? (raw ?? null) : toNumber(raw)
-      ]
-    })
-  )
-}
-
-/** The last value of each metric in a `measures/search_history` response. */
-function historyMeasures(response) {
-  return Object.fromEntries(
-    (response?.measures ?? []).map(({ metric, history = [] }) => {
-      const raw = history.at(-1)?.value
-      return [metric, metric === 'alert_status' ? (raw ?? null) : toNumber(raw)]
-    })
-  )
-}
-
-// Sonar Web API v1 datetime parameters take `yyyy-MM-ddTHH:mm:ss+0000`.
-const ISO_SECONDS_LENGTH = 'yyyy-MM-ddTHH:mm:ss'.length
-function sonarDateTime(date) {
-  return `${date.toISOString().slice(0, ISO_SECONDS_LENGTH)}+0000`
-}
-
-function mapGateStatus(status) {
-  switch ((status ?? '').toUpperCase()) {
-    case 'OK':
-      return 'passed'
-    case 'WARN':
-      return 'warning'
-    case 'ERROR':
-      return 'failed'
-    default:
-      return 'none'
-  }
-}
-
-function ratingsFrom(measures) {
-  return {
-    reliability: ratingLetter(measures.reliability_rating),
-    security: ratingLetter(measures.security_rating),
-    maintainability: ratingLetter(measures.sqale_rating)
-  }
-}
-
-/** The headline measures shown on each portfolio card. */
-export function overviewMeasures(measures = {}) {
-  return {
-    coverage: toNumber(measures.coverage),
-    bugs: toNumber(measures.bugs),
-    vulnerabilities: toNumber(measures.vulnerabilities)
-  }
-}
-
 const SNAPSHOTS = 'sonar-snapshots'
 const PR_SNAPSHOTS = 'sonar-pr-snapshots'
 const GATE_STATUS_PATH = '/api/qualitygates/project_status'
 const MEASURES_PATH = '/api/measures/component'
-const MAX_ERROR_BODY_CHARS = 200
 const NO_RATINGS = { reliability: null, security: null, maintainability: null }
 const notLinked = (repository) => ({
   configured: true,
@@ -175,67 +81,6 @@ const notLinked = (repository) => ({
 })
 const isNotFound = (error) =>
   error instanceof SonarHttpError && error.status === NOT_FOUND
-
-function createSonarGet(settings) {
-  const { apiBase, token, hasToken, cacheTtlMs, logger, requestInit } = settings
-  const cache = new Map()
-  const authHeaders = hasToken ? { Authorization: `Bearer ${token}` } : {}
-
-  return async function sonarGet(pathname, params) {
-    const url = `${apiBase}${pathname}?${new URLSearchParams(params)}`
-    const cached = cache.get(url)
-    if (cached && cached.expires > Date.now()) {
-      return cached.data
-    }
-
-    let response = await fetch(url, requestInit(authHeaders))
-    // A bad/expired/revoked token 401s SonarCloud even for PUBLIC projects. If
-    // a token was sent and rejected, retry once anonymously so public projects
-    // still work and only genuinely private ones stay unreachable.
-    if (response.status === UNAUTHORISED && hasToken) {
-      logger.warn(
-        `Sonar token rejected (401) for ${pathname} — retrying anonymously. Check SONAR_TOKEN is a valid, non-expired SonarCloud user token.`
-      )
-      response = await fetch(url, requestInit())
-    }
-    if (!response.ok) {
-      const body = await response.text().catch(() => '')
-      throw new SonarHttpError(
-        response.status,
-        `${pathname} → ${response.status} ${body.slice(0, MAX_ERROR_BODY_CHARS)}`
-      )
-    }
-    const data = await response.json()
-    cache.set(url, { expires: Date.now() + cacheTtlMs, data })
-    return data
-  }
-}
-
-/**
- * Diagnostic only: each call already retries anonymously on 401, but nothing
- * else fails loudly enough when the token is simply wrong.
- */
-async function validateToken(ctx) {
-  if (!ctx.hasToken) {
-    return
-  }
-  try {
-    const response = await fetch(
-      `${ctx.apiBase}/api/authentication/validate`,
-      ctx.requestInit({ Authorization: `Bearer ${ctx.token}` })
-    )
-    const body = await response.json()
-    if (body?.valid === false) {
-      ctx.logger.error(
-        'SONAR_TOKEN is not valid according to SonarCloud (My Account > Security). Public projects still work anonymously; private projects stay hidden until a valid token is set.'
-      )
-    } else {
-      ctx.logger.info('SONAR_TOKEN validated successfully')
-    }
-  } catch (error) {
-    ctx.logger.warn({ err: error }, 'Could not validate SONAR_TOKEN at startup')
-  }
-}
 
 async function currentMetrics(ctx, repository, projectKey) {
   const [measuresResponse, statusResponse] = await Promise.all([
@@ -354,9 +199,20 @@ async function metricsForProject(ctx, repository, projectKey, { asOf, db }) {
     // A 404 means the mapped project key does not exist or has not been
     // analysed yet — treat it as "not linked" so the panel hides.
     if (isNotFound(error)) {
-      ctx.logger.warn(
-        `Sonar project not found for ${repository} (key=${projectKey}); hiding panel`
-      )
+      logWarn({
+        logger: ctx.logger,
+        journey: LOG_JOURNEY,
+        reference: repository,
+        entity: 'SONAR-PROJECT',
+        fn: 'metricsForProject',
+        message: 'NOT-FOUND',
+        event: {
+          category: 'api',
+          action: 'sonar-project-lookup',
+          outcome: 'failure',
+          reason: 'project-not-found'
+        }
+      })
       return notLinked(repository)
     }
     throw error
@@ -476,10 +332,23 @@ async function getOverview(ctx, { asOf, db } = {}) {
     if (metrics && 'projectKey' in metrics && 'ratings' in metrics) {
       return [overviewCard(repository, metrics)]
     }
-    ctx.logger.warn(
-      { err: result.status === 'rejected' ? result.reason : undefined },
-      `Sonar overview: skipping ${repository}`
-    )
+    logWarn({
+      logger: ctx.logger,
+      journey: LOG_JOURNEY,
+      reference: repository,
+      entity: 'SONAR-OVERVIEW',
+      fn: 'getOverview',
+      message: 'SKIPPED',
+      data: {
+        reason: result.status === 'rejected' ? 'request-failed' : 'no-metrics'
+      },
+      event: {
+        category: 'api',
+        action: 'sonar-overview',
+        outcome: 'failure',
+        reason: result.status === 'rejected' ? 'request-failed' : 'no-metrics'
+      }
+    })
     return []
   })
 }

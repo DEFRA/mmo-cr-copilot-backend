@@ -35,9 +35,11 @@ describe('Lock Functions', () => {
       const result = await acquireLock(locker, resource, logger)
 
       expect(result).toBeNull()
-      expect(logger.error).toHaveBeenCalledWith(
-        `Failed to acquire lock for ${resource}`
+      const [fields, message] = logger.error.mock.calls[0]
+      expect(message).toMatch(
+        /^\[LOCK\]\[testResource\]\[MONGO-LOCK\]\[acquireLock\]\[FAILURE\]/
       )
+      expect(fields.event.reason).toBe('lock-unavailable')
       expect(locker.lock).toHaveBeenCalledWith(resource)
     })
   })
