@@ -3,6 +3,7 @@ import { DAY_MS, MINUTE_MS } from '#/common/helpers/time.js'
 
 const LOG_JOURNEY = 'JIRA'
 const LOG_ENTITY = 'BOARD-SPRINTS'
+const LOG_ACTION = 'jira-sprints'
 
 export const JIRA_SPRINTS_COLLECTION = 'jira-sprints'
 const SPRINTS_STALE_MS = 10 * MINUTE_MS
@@ -120,7 +121,7 @@ export async function loadFreshSprints({
       data: { errorCode: err?.code ?? err?.name, cached: cached.length },
       event: {
         category: 'api',
-        action: 'jira-sprints',
+        action: LOG_ACTION,
         outcome: 'failure',
         reason: 'sprints-unavailable'
       }
@@ -174,7 +175,7 @@ function activeSprint(started, now, logger, project) {
       data: { activeCount: active.length },
       event: {
         category: 'api',
-        action: 'jira-sprints',
+        action: LOG_ACTION,
         outcome: 'success',
         reason: 'parallel-sprints'
       }

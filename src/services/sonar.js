@@ -9,6 +9,7 @@ import {
   flattenMeasures,
   historyMeasures,
   mapGateStatus,
+  overviewMeasures,
   ratingsFrom,
   sonarDateTime
 } from '#/services/sonar-measures.js'
@@ -24,7 +25,6 @@ import {
   createSonarGet,
   validateToken
 } from '#/services/sonar-http.js'
-import { overviewMeasures } from '#/services/sonar-measures.js'
 
 const LOG_JOURNEY = 'SONAR'
 

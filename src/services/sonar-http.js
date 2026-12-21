@@ -5,6 +5,7 @@ import {
 } from '#/common/helpers/logging/trace-log.js'
 
 const LOG_JOURNEY = 'SONAR'
+const LOG_ACTION_CREDENTIAL = 'sonar-credential-validation'
 const LOG_ENTITY_CREDENTIAL = 'SONAR-CREDENTIAL'
 const UNAUTHORISED = 401
 const MAX_ERROR_BODY_CHARS = 200
@@ -88,7 +89,7 @@ export async function validateToken(ctx) {
         data: { reason: 'invalid-credential' },
         event: {
           category: 'authentication',
-          action: 'sonar-credential-validation',
+          action: LOG_ACTION_CREDENTIAL,
           outcome: 'failure',
           reason: 'invalid-credential'
         }
@@ -102,7 +103,7 @@ export async function validateToken(ctx) {
         message: 'SUCCESS',
         event: {
           category: 'authentication',
-          action: 'sonar-credential-validation',
+          action: LOG_ACTION_CREDENTIAL,
           outcome: 'success'
         }
       })
@@ -117,7 +118,7 @@ export async function validateToken(ctx) {
       data: { errorCode: error?.code ?? error?.name },
       event: {
         category: 'authentication',
-        action: 'sonar-credential-validation',
+        action: LOG_ACTION_CREDENTIAL,
         outcome: 'failure',
         reason: 'validation-unavailable'
       }
