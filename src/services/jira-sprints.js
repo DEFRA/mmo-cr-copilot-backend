@@ -1,6 +1,9 @@
 import { logDebug, logWarn } from '#/common/helpers/logging/trace-log.js'
 import { DAY_MS, MINUTE_MS } from '#/common/helpers/time.js'
 
+const LOG_JOURNEY = 'JIRA'
+const LOG_ENTITY = 'BOARD-SPRINTS'
+
 export const JIRA_SPRINTS_COLLECTION = 'jira-sprints'
 const SPRINTS_STALE_MS = 10 * MINUTE_MS
 
@@ -109,9 +112,9 @@ export async function loadFreshSprints({
   } catch (err) {
     logWarn({
       logger,
-      journey: 'JIRA',
+      journey: LOG_JOURNEY,
       reference: project?.slug,
-      entity: 'BOARD-SPRINTS',
+      entity: LOG_ENTITY,
       fn: 'loadFreshSprints',
       message: 'FAILURE',
       data: { errorCode: err?.code ?? err?.name, cached: cached.length },
@@ -163,9 +166,9 @@ function activeSprint(started, now, logger, project) {
   if (active.length > 1) {
     logDebug({
       logger,
-      journey: 'JIRA',
+      journey: LOG_JOURNEY,
       reference: project?.slug,
-      entity: 'BOARD-SPRINTS',
+      entity: LOG_ENTITY,
       fn: 'activeSprint',
       message: 'PARALLEL',
       data: { activeCount: active.length },

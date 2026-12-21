@@ -56,12 +56,18 @@ const ECS_EVENT_FIELDS = [
 ]
 const NANOSECONDS_PER_MILLISECOND = 1_000_000
 
-function isScalar(value) {
-  return (
-    typeof value === 'string' ||
-    typeof value === 'boolean' ||
-    (typeof value === 'number' && Number.isFinite(value))
-  )
+// A string, boolean or finite number as text; anything else (objects included) is undefined.
+function scalarText(value) {
+  if (typeof value === 'string') {
+    return value
+  }
+  if (typeof value === 'boolean') {
+    return value ? 'true' : 'false'
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value.toString()
+  }
+  return undefined
 }
 
 /**
@@ -75,12 +81,14 @@ function isScalar(value) {
 export function toEcsFields({ event, reference, durationMs } = {}) {
   const ecs = {}
   for (const key of ECS_EVENT_FIELDS) {
-    if (isScalar(event?.[key])) {
-      ecs[key] = maskPii(String(event[key]))
+    const text = scalarText(event?.[key])
+    if (text !== undefined) {
+      ecs[key] = maskPii(text)
     }
   }
-  if (isScalar(reference) && reference !== '') {
-    ecs.reference = toToken(String(reference))
+  const referenceText = scalarText(reference)
+  if (referenceText) {
+    ecs.reference = toToken(referenceText)
   }
   if (typeof durationMs === 'number' && Number.isFinite(durationMs)) {
     ecs.duration = Math.max(

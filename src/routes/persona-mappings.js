@@ -16,6 +16,9 @@ import {
   upsertPersonaMapping
 } from '#/services/persona-mappings.js'
 
+const LOG_JOURNEY = 'PERSONA-MAPPING'
+const LOG_ENTITY = 'PERSONA-MAPPING'
+
 const statusNoContent = 204
 const handleParams = projectSlugParamSchema.concat(githubHandleParamSchema)
 const actorOf = (user) => ({ oid: user.oid, name: user.name })
@@ -76,9 +79,9 @@ export const personaMappings = [
 
       logInfo({
         logger: request.logger,
-        journey: 'PERSONA-MAPPING',
+        journey: LOG_JOURNEY,
         reference: project.slug,
-        entity: 'PERSONA-MAPPING',
+        entity: LOG_ENTITY,
         fn: 'handler',
         message: 'SUCCESS',
         data: { persona },
@@ -128,9 +131,9 @@ export const personaMappings = [
 
       logInfo({
         logger: request.logger,
-        journey: 'PERSONA-MAPPING',
+        journey: LOG_JOURNEY,
         reference: project.slug,
-        entity: 'PERSONA-MAPPING',
+        entity: LOG_ENTITY,
         fn: 'handler',
         message: 'REMOVED',
         event: {

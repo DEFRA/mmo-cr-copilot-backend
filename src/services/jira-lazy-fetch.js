@@ -3,6 +3,8 @@ import { config } from '#/config.js'
 import { TIMED_OUT, withinBudget } from '#/common/helpers/concurrency.js'
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '#/common/helpers/time.js'
 import { JIRA_ISSUES_COLLECTION, JiraAccessError } from '#/services/jira.js'
+import { captureSprintScope } from '#/services/jira-sprint-scope.js'
+import { resolveStoryPointsField } from '#/services/jira-story-points.js'
 import { ensureProjectBoard } from '#/services/jira-boards.js'
 import { detectProjectStatuses } from '#/services/jira-workflow.js'
 import { PROJECTS_COLLECTION, findProject } from '#/services/projects.js'
@@ -13,11 +15,10 @@ import {
   projectJiraKeys,
   referencedKeys
 } from '#/services/jira-scope.js'
+export { captureSprintScope, resolveStoryPointsField }
 import { attachIssueFlow } from '#/services/workflow-stages.js'
 
 export const JIRA_UNRESOLVED_KEYS_COLLECTION = 'jira-unresolved-keys'
-const SPRINT_SCOPE_COLLECTION = 'jira-sprint-scope'
-const DUPLICATE_KEY_ERROR = 11000
 const DETECT_EVERY_MS = DAY_MS
 const SCOPE_CHECK_EVERY_MS = HOUR_MS
 const SETTLE_MS = 5000
@@ -174,130 +175,6 @@ async function refreshParents({ db, client, project, field, keys, now }) {
     otherKeys: [],
     now
   })
-}
-
-/** The project's story points field: the admin's choice, else detected from Jira at most daily. */
-export async function resolveStoryPointsField({
-  db,
-  client,
-  project,
-  logger,
-  now = new Date()
-}) {
-  const jira = project.jira ?? {}
-  const current = jira.storyPointsField ?? null
-  if (jira.storyPointsFieldSource === 'admin') {
-    return current
-  }
-  const detectedAt = time(jira.storyPointsFieldDetectedAt)
-  if (detectedAt && now.getTime() - detectedAt < DETECT_EVERY_MS) {
-    return current
-  }
-  try {
-    const detected = await client.getStoryPointsFieldId()
-    await db.collection(PROJECTS_COLLECTION).updateOne(
-      { slug: project.slug, 'jira.storyPointsFieldSource': { $ne: 'admin' } },
-      {
-        $set: {
-          'jira.storyPointsField': detected,
-          'jira.storyPointsFieldSource': 'detected',
-          'jira.storyPointsFieldDetectedAt': now
-        }
-      }
-    )
-    if (!detected) {
-      logWarn({
-        logger,
-        journey: 'JIRA-SYNC',
-        reference: project.slug,
-        entity: 'STORY-POINTS-FIELD',
-        fn: 'resolveStoryPointsField',
-        message: 'NOT-FOUND',
-        event: {
-          category: 'api',
-          action: 'jira-field-detect',
-          outcome: 'failure',
-          reason: 'field-not-found'
-        }
-      })
-    }
-    return detected
-  } catch (err) {
-    logWarn({
-      logger,
-      journey: 'JIRA-SYNC',
-      reference: project.slug,
-      entity: 'STORY-POINTS-FIELD',
-      fn: 'resolveStoryPointsField',
-      message: 'FAILURE',
-      data: { errorCode: err?.code ?? err?.name },
-      event: {
-        category: 'api',
-        action: 'jira-field-detect',
-        outcome: 'failure',
-        reason: 'detect-failed'
-      }
-    })
-    return current
-  }
-}
-
-const toDate = (value) => (value ? new Date(value) : null)
-
-// Every issue key in a sprint, following Jira's page tokens.
-async function sprintIssueKeys(client, sprintId, nextPageToken) {
-  const page = await client.searchIssues(`sprint = ${sprintId}`, {
-    fields: ['key'],
-    expand: '',
-    nextPageToken
-  })
-  const keys = (page.issues ?? []).map((issue) => issue.key)
-  if (page.isLast !== false || !page.nextPageToken) {
-    return keys
-  }
-  return [
-    ...keys,
-    ...(await sprintIssueKeys(client, sprintId, page.nextPageToken))
-  ]
-}
-
-async function recordSprintScope({ scope, client, project, sprint }) {
-  if (await scope.findOne({ sprintId: sprint.id })) {
-    return
-  }
-  const issueKeys = await sprintIssueKeys(client, sprint.id)
-  try {
-    await scope.insertOne({
-      sprintId: sprint.id,
-      projectSlug: project.slug,
-      name: sprint.name,
-      startDate: toDate(sprint.startDate),
-      endDate: toDate(sprint.endDate),
-      issueKeys,
-      capturedAt: new Date()
-    })
-  } catch (err) {
-    if (err?.code !== DUPLICATE_KEY_ERROR) {
-      throw err
-    }
-  }
-}
-
-/**
- * Records the issues in each active sprint the first time it is seen, so
- * sprint predictability compares delivery against the scope committed at start.
- */
-export async function captureSprintScope({ db, client, project }) {
-  const sprints = await client.getBoardSprints(project.jira.boardId)
-  const scope = db.collection(SPRINT_SCOPE_COLLECTION)
-  const active = sprints.filter(
-    (sprint) => sprint.state === 'active' && Number.isInteger(sprint.id)
-  )
-  await Promise.all(
-    active.map((sprint) =>
-      recordSprintScope({ scope, client, project, sprint })
-    )
-  )
 }
 
 // A failed status fetch (null) keeps the previously detected statuses.

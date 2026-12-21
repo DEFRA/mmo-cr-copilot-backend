@@ -15,6 +15,9 @@ import {
 } from '#/common/helpers/token-validator.js'
 import { resolveUserRoles } from '#/services/role-mappings.js'
 
+const LOG_JOURNEY = 'AUTHENTICATION'
+const LOG_ENTITY_TOKEN = 'ACCESS-TOKEN'
+
 export const ENTRA_STRATEGY = 'entra'
 const REALM = 'mmo-cr-copilot-backend'
 
@@ -44,8 +47,8 @@ function logFailure(request, code) {
   const reason = code === TOKEN_ERRORS.overage ? 'group-overage' : code
   logWarn({
     logger: request.logger,
-    journey: 'AUTHENTICATION',
-    entity: 'ACCESS-TOKEN',
+    journey: LOG_JOURNEY,
+    entity: LOG_ENTITY_TOKEN,
     fn: 'logFailure',
     message: 'FAILURE',
     data: { reason },
@@ -95,8 +98,8 @@ function createScheme(options) {
       }
       logDebug({
         logger: request.logger,
-        journey: 'AUTHENTICATION',
-        entity: 'ACCESS-TOKEN',
+        journey: LOG_JOURNEY,
+        entity: LOG_ENTITY_TOKEN,
         fn: 'authenticate',
         message: 'SUCCESS',
         event: {
@@ -152,7 +155,7 @@ export const entraAuth = {
         } catch (error) {
           logWarn({
             logger: server.logger,
-            journey: 'AUTHENTICATION',
+            journey: LOG_JOURNEY,
             entity: 'SIGNING-KEYS',
             fn: 'warmKeys',
             message: 'FAILURE',
@@ -172,8 +175,8 @@ export const entraAuth = {
         if (acceptV1) {
           logInfo({
             logger: server.logger,
-            journey: 'AUTHENTICATION',
-            entity: 'ACCESS-TOKEN',
+            journey: LOG_JOURNEY,
+            entity: LOG_ENTITY_TOKEN,
             fn: 'warm',
             message: 'V1-TOKENS-ACCEPTED',
             event: { category: 'configuration', action: 'accept-v1-tokens' }
