@@ -1,0 +1,24 @@
+{
+  "schema": "ai-attribution-file/2",
+  "path": "src/plugins/mongodb.js",
+  "added": 90,
+  "counts": {
+    "aiCompletion": 0,
+    "aiChat": 0,
+    "aiAgent": 4,
+    "aiModified": 0,
+    "pasted": 0,
+    "typed": 0,
+    "untracked": 86
+  },
+  "ranges": {
+    "ai-agent": "40,60,201,260",
+    "untracked": "1-5,34-39,52-59,69-75,79-87,125-133,202-204,248-259,261,285-293,309-317,370-377"
+  },
+  "ai": [
+    [40, "a", "ee44a98c", 0],
+    [60, "a", "ee44a98c", 0],
+    [201, "a", "304f09c9", 0],
+    [260, "a", "9845a6a3", 0]
+  ]
+}

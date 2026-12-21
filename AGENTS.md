@@ -43,10 +43,11 @@ Import with `#/` (→ `src/`) and `#/test-helpers/` (→ `test-helpers/`).
 
 ## Conventions
 
-- Node >= 24, ES modules only. No TypeScript.
+- Node >= 26, ES modules only. No TypeScript.
 - No semicolons, single quotes, no trailing commas (prettier).
 - All configuration through convict; secrets marked `sensitive: true`, never committed.
-- Structured logging through `request.logger` / `server.logger`; never `console.*`.
+- Structured, CDP-safe logging through `trace-log.js` with `request.logger` / `server.logger` (ADR 0015); never
+  `console.*`, never PII or the Entra `oid`.
 - joi validation on every route that accepts input; handlers assume valid input.
 - Optional integrations (SonarCloud) degrade gracefully and never block startup.
 - Outbound calls to third parties use `createProxyDispatcher()`; internal services are called direct.

@@ -35,18 +35,22 @@ describe('#fail-action', () => {
 
     expect(() => failAction(request, {}, joiLikeError())).toThrow()
 
-    const [logged] = request.logger.warn.mock.calls[0]
+    const [fields, message] = request.logger.warn.mock.calls[0]
 
-    expect(logged).toEqual({
-      validation: {
-        paths: [
-          { path: 'contributorBreakdown.0.contributor', type: 'string.base' }
-        ]
-      }
+    expect(message).toMatch(
+      /^\[VALIDATION\]\[REQUEST\]\[failAction\]\[FAILURE\]/
+    )
+    expect(message).toContain('"issueCount":1')
+    expect(message).toContain('string.base')
+    expect(fields.event).toMatchObject({
+      category: 'web',
+      outcome: 'failure',
+      reason: 'invalid-input'
     })
 
-    const serialised = JSON.stringify(logged)
+    const serialised = JSON.stringify(request.logger.warn.mock.calls[0])
     expect(serialised).not.toContain('a.real.person')
+    expect(serialised).not.toContain('contributorBreakdown')
     expect(serialised).not.toContain('_original')
   })
 
@@ -56,9 +60,7 @@ describe('#fail-action', () => {
     expect(() => failAction(request, {}, Error('boom'))).toThrow(
       'Invalid request input'
     )
-    expect(request.logger.warn).toHaveBeenCalledWith(
-      { validation: { paths: [] } },
-      'Request failed validation'
-    )
+    const [, message] = request.logger.warn.mock.calls[0]
+    expect(message).toContain('"issueCount":0')
   })
 })

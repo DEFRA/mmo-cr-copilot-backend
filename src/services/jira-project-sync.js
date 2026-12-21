@@ -1,3 +1,4 @@
+import { logWarn } from '#/common/helpers/logging/trace-log.js'
 import { MINUTE_MS } from '#/common/helpers/time.js'
 import { JIRA_ISSUES_COLLECTION } from '#/services/jira.js'
 import { captureSprintScope } from '#/services/jira-lazy-fetch.js'
@@ -56,7 +57,20 @@ export async function syncOneProject({
   // A failed or empty status fetch keeps the previously detected statuses.
   const detected = await detectProjectStatuses(client, project, logger)
   if (detected?.length === 0) {
-    logger.warn(`Jira returned no statuses for project ${project.slug}`)
+    logWarn({
+      logger,
+      journey: 'JIRA-SYNC',
+      reference: project.slug,
+      entity: 'JIRA-STATUSES',
+      fn: 'syncOneProject',
+      message: 'NOT-FOUND',
+      event: {
+        category: 'api',
+        action: 'jira-sync',
+        outcome: 'unknown',
+        reason: 'no-statuses'
+      }
+    })
   }
   await db.collection(PROJECTS_COLLECTION).updateOne(
     { slug: project.slug },

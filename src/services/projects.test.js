@@ -644,75 +644,351 @@ describe('#projects service', () => {
   })
 
   describe('#resolveProjectSprints', () => {
-    const now = new Date('2026-07-30T12:00:00.000Z')
-    const project = { jira: { boardId: 7 } }
+    const NOW = new Date('2026-07-30T12:00:00.000Z')
+    const project = {
+      slug: 'SPR',
+      jira: { boardId: 7, boardLabel: 'SPR board' }
+    }
+    const raw = (id, state, start, end, extra = {}) => ({
+      id,
+      name: `SPR Sprint ${id}`,
+      state,
+      originBoardId: 7,
+      ...(start ? { startDate: start } : {}),
+      ...(end ? { endDate: end } : {}),
+      ...extra
+    })
+    const closed1 = raw(
+      1,
+      'closed',
+      '2026-07-01T09:00:00.000Z',
+      '2026-07-15T09:00:00.000Z',
+      { completeDate: '2026-07-14T16:00:00.000Z' }
+    )
+    const closed2 = raw(
+      2,
+      'closed',
+      '2026-07-15T09:00:00.000Z',
+      '2026-07-27T09:00:00.000Z',
+      { completeDate: '2026-07-27T10:00:00.000Z' }
+    )
+    const active3 = raw(
+      3,
+      'active',
+      '2026-07-27T10:00:00.000Z',
+      '2026-08-10T10:00:00.000Z'
+    )
     const jira = (getBoardSprints) => ({
       isConfigured: () => true,
-      getBoardSprints
+      getBoardSprints: vi.fn(getBoardSprints)
+    })
+    const resolve = (client, over = {}) =>
+      service.resolveProjectSprints(project, client, {
+        db,
+        count: 5,
+        now: NOW,
+        ...over
+      })
+
+    beforeEach(async () => {
+      await db.collection('jira-sprints').deleteMany({})
     })
 
-    test('Should map board sprints newest first', async () => {
-      const client = jira(async () => [
+    test('Should put the active sprint first, then closed sprints newest first', async () => {
+      const result = await resolve(
+        jira(async () => [closed1, closed2, active3])
+      )
+
+      expect(result.source).toBe('jira')
+      expect(result.board).toEqual({ id: 7, label: 'SPR board' })
+      expect(result.sprints).toEqual([
         {
-          id: 1,
-          name: 'MMO 1',
-          startDate: '2026-07-01T09:00:00.000Z',
-          endDate: '2026-07-15T09:00:00.000Z',
-          completeDate: '2026-07-14T16:00:00.000Z'
+          id: 3,
+          index: 3,
+          label: 'SPR Sprint 3',
+          start: '2026-07-27T10:00:00.000Z',
+          end: '2026-08-10T10:00:00.000Z',
+          state: 'active'
         },
         {
           id: 2,
-          name: 'MMO 2',
-          startDate: '2026-07-15T09:00:00.000Z',
-          endDate: '2026-07-29T09:00:00.000Z'
-        },
-        { id: 3, name: 'Future' }
-      ])
-
-      const sprints = await service.resolveProjectSprints(project, client, {
-        count: 5,
-        now
-      })
-
-      expect(sprints).toEqual([
-        {
           index: 2,
-          name: 'MMO 2',
-          label: 'MMO 2',
-          start: new Date('2026-07-15T09:00:00.000Z'),
-          end: new Date('2026-07-29T09:00:00.000Z')
+          label: 'SPR Sprint 2',
+          start: '2026-07-15T09:00:00.000Z',
+          end: '2026-07-27T10:00:00.000Z',
+          state: 'closed'
         },
         {
+          id: 1,
           index: 1,
-          name: 'MMO 1',
-          label: 'MMO 1',
-          start: new Date('2026-07-01T09:00:00.000Z'),
-          end: new Date('2026-07-14T16:00:00.000Z')
+          label: 'SPR Sprint 1',
+          start: '2026-07-01T09:00:00.000Z',
+          end: '2026-07-14T16:00:00.000Z',
+          state: 'closed'
         }
       ])
     })
 
-    test('Should use the cadence without a board or when Jira fails', async () => {
-      const cadence = service.getProjectSprints({}, 2, now)
+    test('Should limit the list to count', async () => {
+      const result = await resolve(
+        jira(async () => [closed1, closed2, active3]),
+        { count: 2 }
+      )
+
+      expect(result.sprints.map((s) => s.id)).toEqual([3, 2])
+    })
+
+    test('Should return a gap window ending at the next midnight with no future sprint', async () => {
+      const result = await resolve(jira(async () => [closed1, closed2]))
+
+      expect(result.source).toBe('jira')
+      expect(result.sprints[0]).toEqual({
+        id: null,
+        index: 3,
+        label: 'Between sprints',
+        start: '2026-07-27T10:00:00.000Z',
+        end: '2026-07-31T00:00:00.000Z',
+        state: 'gap'
+      })
+      expect(result.sprints.slice(1).map((s) => s.id)).toEqual([2, 1])
+    })
+
+    test('Should end the gap at the next future sprint start', async () => {
+      const future = raw(4, 'future', '2026-08-03T09:00:00.000Z')
+
+      const result = await resolve(jira(async () => [closed1, closed2, future]))
+
+      expect(result.sprints[0]).toMatchObject({
+        state: 'gap',
+        end: '2026-08-03T09:00:00.000Z'
+      })
+      expect(result.sprints.map((s) => s.id)).not.toContain(4)
+    })
+
+    test('Should pick the latest-starting of parallel active sprints', async () => {
+      const parallel = raw(
+        5,
+        'active',
+        '2026-07-20T10:00:00.000Z',
+        '2026-08-03T10:00:00.000Z'
+      )
+      const logger = { debug: vi.fn(), warn: vi.fn() }
+
+      const result = await resolve(
+        jira(async () => [parallel, active3]),
+        {
+          logger
+        }
+      )
+
+      expect(result.sprints[0].id).toBe(3)
+      expect(logger.debug.mock.calls[0][0].event.reason).toBe(
+        'parallel-sprints'
+      )
+    })
+
+    test('Should keep an overdue active sprint around now', async () => {
+      const overdue = raw(
+        6,
+        'active',
+        '2026-07-10T10:00:00.000Z',
+        '2026-07-24T10:00:00.000Z'
+      )
+
+      const result = await resolve(jira(async () => [overdue]))
+
+      expect(result.sprints[0]).toMatchObject({
+        id: 6,
+        end: '2026-07-31T00:00:00.000Z'
+      })
+    })
+
+    test('Should drop sprints from other boards but keep ones without an origin', async () => {
+      const foreign = { ...closed2, id: 9, originBoardId: 99 }
+      const { originBoardId, ...noOrigin } = closed1
+
+      const result = await resolve(
+        jira(async () => [foreign, noOrigin, active3])
+      )
+
+      expect(result.sprints.map((s) => s.id)).toEqual([3, 1])
+      expect(result.sprints.map((s) => s.index)).toEqual([2, 1])
+    })
+
+    test('Should never return a sprint that ends at or before its start', async () => {
+      const backwards = raw(
+        8,
+        'closed',
+        '2026-07-02T09:00:00.000Z',
+        '2026-07-02T09:00:00.000Z'
+      )
+      const noEnd = raw(10, 'closed', '2026-07-03T09:00:00.000Z')
+
+      const result = await resolve(
+        jira(async () => [backwards, noEnd, closed1, active3])
+      )
+
+      expect(result.sprints.map((s) => s.id)).toEqual([3, 1])
+      for (const sprint of result.sprints) {
+        expect(new Date(sprint.end) > new Date(sprint.start)).toBe(true)
+      }
+    })
+
+    test('Should serve a fresh cache without calling Jira', async () => {
+      const client = jira(async () => [closed1, active3])
+      await resolve(client)
+
+      const result = await resolve(client, {
+        now: new Date(NOW.getTime() + 60_000)
+      })
+
+      expect(client.getBoardSprints).toHaveBeenCalledTimes(1)
+      expect(result.sprints.map((s) => s.id)).toEqual([3, 1])
+    })
+
+    test('Should refresh a stale cache and drop sprints Jira no longer returns', async () => {
+      const client = jira(async () => [closed1, closed2, active3])
+      await resolve(client)
+      const refreshed = jira(async () => [closed2, active3])
+
+      const result = await resolve(refreshed, {
+        now: new Date(Date.now() + 11 * 60_000)
+      })
+
+      expect(refreshed.getBoardSprints).toHaveBeenCalledTimes(1)
+      expect(result.sprints.map((s) => s.id)).toEqual([3, 2])
+      expect(await db.collection('jira-sprints').countDocuments()).toBe(2)
+    })
+
+    test('Should share one refresh between concurrent requests', async () => {
+      const client = jira(async () => [closed1, active3])
+
+      await Promise.all([resolve(client), resolve(client)])
+
+      expect(client.getBoardSprints).toHaveBeenCalledTimes(1)
+    })
+
+    test('Should use a stale cache when Jira fails and warn', async () => {
+      await resolve(jira(async () => [closed1, active3]))
       const failing = jira(async () => {
         throw new Error('down')
       })
       const logger = { warn: vi.fn() }
 
-      await expect(
-        service.resolveProjectSprints({}, failing, { count: 2, now })
-      ).resolves.toEqual(cadence)
-      await expect(
-        service.resolveProjectSprints(project, null, { count: 2, now })
-      ).resolves.toEqual(cadence)
-      await expect(
-        service.resolveProjectSprints(project, failing, {
-          count: 2,
-          now,
-          logger
-        })
-      ).resolves.toEqual(cadence)
+      const result = await resolve(failing, {
+        now: new Date(Date.now() + 11 * 60_000),
+        logger
+      })
+
+      expect(result.source).toBe('jira')
+      expect(result.sprints.map((s) => s.id)).toEqual([3, 1])
+      expect(logger.warn.mock.calls[0][0].event.reason).toBe(
+        'sprints-unavailable'
+      )
+    })
+
+    test('Should use the cadence when Jira fails with no cache', async () => {
+      const failing = jira(async () => {
+        throw new Error('down')
+      })
+      const logger = { warn: vi.fn() }
+
+      const result = await resolve(failing, { count: 2, logger })
+
+      expect(result).toEqual({
+        source: 'cadence',
+        board: null,
+        sprints: service.getProjectSprints(project, 2, NOW).map((s) => ({
+          id: null,
+          index: s.index,
+          label: s.label,
+          start: s.start.toISOString(),
+          end: s.end.toISOString(),
+          state: 'cadence'
+        }))
+      })
       expect(logger.warn).toHaveBeenCalled()
+    })
+
+    test('Should use the cadence when no sprint has started or the board is empty', async () => {
+      const future = raw(4, 'future', '2026-08-03T09:00:00.000Z')
+
+      const onlyFuture = await resolve(jira(async () => [future]))
+      const empty = await resolve(jira(async () => []))
+
+      expect(onlyFuture.source).toBe('cadence')
+      expect(empty.source).toBe('cadence')
+      expect(empty.sprints[0]).toMatchObject({ state: 'cadence', id: null })
+    })
+
+    test('Should use the cadence without a board, with Jira off, or with no usable gap', async () => {
+      const client = jira(async () => [closed1])
+
+      const noBoard = await service.resolveProjectSprints({}, client, {
+        db,
+        now: NOW
+      })
+      const off = await service.resolveProjectSprints(project, null, {
+        db,
+        now: NOW
+      })
+      // The only closed sprint ended after now, so no gap window can be formed.
+      const odd = await resolve(
+        jira(async () => [
+          raw(
+            11,
+            'closed',
+            '2026-07-01T09:00:00.000Z',
+            '2026-09-01T09:00:00.000Z'
+          )
+        ])
+      )
+
+      expect(noBoard.source).toBe('cadence')
+      expect(off.source).toBe('cadence')
+      expect(odd.source).toBe('cadence')
+      expect(client.getBoardSprints).not.toHaveBeenCalled()
+    })
+
+    test('Should label a board without a stored label', async () => {
+      const result = await service.resolveProjectSprints(
+        { slug: 'SPR', jira: { boardId: 7 } },
+        jira(async () => [closed1, active3]),
+        { db, now: NOW }
+      )
+
+      expect(result.board).toEqual({ id: 7, label: 'Board 7' })
+    })
+  })
+
+  describe('#setSprintSource', () => {
+    beforeEach(async () => {
+      await db.collection(service.PROJECTS_COLLECTION).insertOne({
+        slug: 'SSRC',
+        archivedAt: null,
+        jira: null
+      })
+    })
+
+    test('Should set an admin board, then clear it to none', async () => {
+      const set = await service.setSprintSource(db, 'SSRC', {
+        id: 7,
+        label: 'Board'
+      })
+      const none = await service.setSprintSource(db, 'SSRC', null)
+
+      expect(set.jira).toEqual({
+        boardId: 7,
+        boardLabel: 'Board',
+        boardSource: 'admin'
+      })
+      expect(none.jira).toEqual({ boardSource: 'none' })
+    })
+
+    test('Should return null for a missing project', async () => {
+      await expect(
+        service.setSprintSource(db, 'NOPE', null)
+      ).resolves.toBeNull()
     })
   })
 

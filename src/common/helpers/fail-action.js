@@ -1,5 +1,7 @@
 import Boom from '@hapi/boom'
 
+import { logWarn } from '#/common/helpers/logging/trace-log.js'
+
 /**
  * Validation failures must never echo the submitted payload back or into logs.
  * A joi ValidationError carries `_original` (the whole body) plus a
@@ -8,12 +10,26 @@ import Boom from '@hapi/boom'
  * caller gets a generic 400.
  */
 export function failAction(request, _h, error) {
-  const paths = (error?.details ?? []).map((detail) => ({
-    path: detail.path?.join('.'),
-    type: detail.type
-  }))
+  const details = error?.details ?? []
 
-  request.logger.warn({ validation: { paths } }, 'Request failed validation')
+  logWarn({
+    logger: request.logger,
+    journey: 'VALIDATION',
+    entity: 'REQUEST',
+    fn: 'failAction',
+    message: 'FAILURE',
+    data: {
+      errorType: 'validation',
+      issueCount: details.length,
+      types: details.map((detail) => detail.type).join(',')
+    },
+    event: {
+      category: 'web',
+      action: 'validate-request',
+      outcome: 'failure',
+      reason: 'invalid-input'
+    }
+  })
 
   throw Boom.badRequest('Invalid request input')
 }

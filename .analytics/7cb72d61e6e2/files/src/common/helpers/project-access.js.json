@@ -1,0 +1,21 @@
+{
+  "schema": "ai-attribution-file/2",
+  "path": "src/common/helpers/project-access.js",
+  "added": 20,
+  "counts": {
+    "aiCompletion": 0,
+    "aiChat": 0,
+    "aiAgent": 1,
+    "aiModified": 0,
+    "pasted": 0,
+    "typed": 0,
+    "untracked": 19
+  },
+  "ranges": {
+    "ai-agent": "77",
+    "untracked": "3,58,64-76,78,94,98,129"
+  },
+  "ai": [
+    [77, "a", "9845a6a3", 0]
+  ]
+}

@@ -578,7 +578,12 @@ describe('#createSonarClient', () => {
 
       expect(result.configured).toBe(true)
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining('retrying anonymously')
+        expect.objectContaining({
+          event: expect.objectContaining({ reason: 'token-rejected' })
+        }),
+        expect.stringMatching(
+          /^\[SONAR\]\[.+\]\[SONAR-REQUEST\]\[get\]\[RETRY\]/
+        )
       )
     })
   })
@@ -600,7 +605,12 @@ describe('#createSonarClient', () => {
       await client({ token: 'good', logger }).validateToken()
 
       expect(logger.info).toHaveBeenCalledWith(
-        'SONAR_TOKEN validated successfully'
+        expect.objectContaining({
+          event: expect.objectContaining({ outcome: 'success' })
+        }),
+        expect.stringMatching(
+          /^\[SONAR\]\[SONAR-CREDENTIAL\]\[validateToken\]\[SUCCESS\]/
+        )
       )
     })
 
@@ -611,7 +621,12 @@ describe('#createSonarClient', () => {
       await client({ token: 'bad', logger }).validateToken()
 
       expect(logger.error).toHaveBeenCalledWith(
-        expect.stringContaining('not valid according to SonarCloud')
+        expect.objectContaining({
+          event: expect.objectContaining({ reason: 'invalid-credential' })
+        }),
+        expect.stringMatching(
+          /^\[SONAR\]\[SONAR-CREDENTIAL\]\[validateToken\]\[FAILURE\]/
+        )
       )
     })
 
@@ -623,8 +638,12 @@ describe('#createSonarClient', () => {
         client({ token: 'good', logger }).validateToken()
       ).resolves.toBeUndefined()
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ err: expect.any(Error) }),
-        expect.stringContaining('Could not validate SONAR_TOKEN')
+        expect.objectContaining({
+          event: expect.objectContaining({ reason: 'validation-unavailable' })
+        }),
+        expect.stringMatching(
+          /^\[SONAR\]\[SONAR-CREDENTIAL\]\[validateToken\]\[FAILURE\]/
+        )
       )
     })
   })

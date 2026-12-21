@@ -1,0 +1,17 @@
+{
+  "schema": "ai-attribution-file/2",
+  "path": "src/common/helpers/logging/pii-mask.js",
+  "added": 63,
+  "counts": {
+    "aiCompletion": 0,
+    "aiChat": 0,
+    "aiAgent": 0,
+    "aiModified": 0,
+    "pasted": 0,
+    "typed": 0,
+    "untracked": 63
+  },
+  "ranges": {
+    "untracked": "1-13,15-31,33-44,46-66"
+  }
+}

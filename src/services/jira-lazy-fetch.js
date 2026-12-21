@@ -1,7 +1,9 @@
+import { logError, logWarn } from '#/common/helpers/logging/trace-log.js'
 import { config } from '#/config.js'
 import { TIMED_OUT, withinBudget } from '#/common/helpers/concurrency.js'
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '#/common/helpers/time.js'
 import { JIRA_ISSUES_COLLECTION, JiraAccessError } from '#/services/jira.js'
+import { ensureProjectBoard } from '#/services/jira-boards.js'
 import { detectProjectStatuses } from '#/services/jira-workflow.js'
 import { PROJECTS_COLLECTION, findProject } from '#/services/projects.js'
 import {
@@ -204,16 +206,38 @@ export async function resolveStoryPointsField({
       }
     )
     if (!detected) {
-      logger.warn(
-        `No story points field found in Jira for project ${project.slug}`
-      )
+      logWarn({
+        logger,
+        journey: 'JIRA-SYNC',
+        reference: project.slug,
+        entity: 'STORY-POINTS-FIELD',
+        fn: 'resolveStoryPointsField',
+        message: 'NOT-FOUND',
+        event: {
+          category: 'api',
+          action: 'jira-field-detect',
+          outcome: 'failure',
+          reason: 'field-not-found'
+        }
+      })
     }
     return detected
   } catch (err) {
-    logger.warn(
-      { err },
-      `Could not detect the Jira story points field for project ${project.slug}`
-    )
+    logWarn({
+      logger,
+      journey: 'JIRA-SYNC',
+      reference: project.slug,
+      entity: 'STORY-POINTS-FIELD',
+      fn: 'resolveStoryPointsField',
+      message: 'FAILURE',
+      data: { errorCode: err?.code ?? err?.name },
+      event: {
+        category: 'api',
+        action: 'jira-field-detect',
+        outcome: 'failure',
+        reason: 'detect-failed'
+      }
+    })
     return current
   }
 }
@@ -283,7 +307,20 @@ async function storeDetectedStatuses({ db, client, project, logger, now }) {
     return
   }
   if (detected.length === 0) {
-    logger.warn(`Jira returned no statuses for project ${project.slug}`)
+    logWarn({
+      logger,
+      journey: 'JIRA-SYNC',
+      reference: project.slug,
+      entity: 'JIRA-STATUSES',
+      fn: 'storeDetectedStatuses',
+      message: 'NOT-FOUND',
+      event: {
+        category: 'api',
+        action: 'jira-status-detect',
+        outcome: 'failure',
+        reason: 'no-statuses'
+      }
+    })
     return
   }
   await db.collection(PROJECTS_COLLECTION).updateOne(
@@ -297,7 +334,27 @@ async function storeDetectedStatuses({ db, client, project, logger, now }) {
   )
 }
 
-async function refreshProjectMetadata({ db, client, project, logger, now }) {
+async function refreshProjectMetadata({
+  db,
+  client,
+  project: stored,
+  logger,
+  now
+}) {
+  let project = stored
+  const detected = await ensureProjectBoard({
+    db,
+    client,
+    project,
+    logger,
+    now
+  })
+  if (detected) {
+    project = {
+      ...project,
+      jira: { ...project.jira, boardId: detected.id }
+    }
+  }
   const jira = project.jira ?? {}
   if (now.getTime() - time(jira.detectedStatusesAt) >= DETECT_EVERY_MS) {
     await storeDetectedStatuses({ db, client, project, logger, now })
@@ -311,10 +368,21 @@ async function refreshProjectMetadata({ db, client, project, logger, now }) {
     try {
       await captureSprintScope({ db, client, project })
     } catch (err) {
-      logger.warn(
-        { err },
-        `Could not capture sprint scope for project ${project.slug}`
-      )
+      logWarn({
+        logger,
+        journey: 'JIRA-SYNC',
+        reference: project.slug,
+        entity: 'SPRINT-SCOPE',
+        fn: 'refreshProjectMetadata',
+        message: 'FAILURE',
+        data: { errorCode: err?.code ?? err?.name },
+        event: {
+          category: 'api',
+          action: 'jira-sprint-scope',
+          outcome: 'failure',
+          reason: 'capture-failed'
+        }
+      })
     }
   }
 }
@@ -387,13 +455,38 @@ export async function ensureJiraWindowFresh({
       .then(() => ({ error: null }))
       .catch((err) => {
         if (err instanceof JiraAccessError) {
-          logger.error(
-            { err },
-            `Jira refused access for project ${project.slug}`
-          )
+          logError({
+            logger,
+            journey: 'JIRA-SYNC',
+            reference: project.slug,
+            entity: 'JIRA-ACCESS',
+            fn: 'ensureJiraWindowFresh',
+            message: 'FAILURE',
+            error: err,
+            event: {
+              category: 'api',
+              action: 'jira-refresh',
+              outcome: 'failure',
+              reason: 'access-refused'
+            }
+          })
           return { error: err.kind }
         }
-        logger.warn({ err }, `Jira refresh failed for project ${project.slug}`)
+        logWarn({
+          logger,
+          journey: 'JIRA-SYNC',
+          reference: project.slug,
+          entity: 'JIRA-REFRESH',
+          fn: 'ensureJiraWindowFresh',
+          message: 'FAILURE',
+          data: { errorCode: err?.code ?? err?.name },
+          event: {
+            category: 'api',
+            action: 'jira-refresh',
+            outcome: 'failure',
+            reason: 'refresh-failed'
+          }
+        })
         return { error: 'unavailable' }
       })
       .finally(() => inflightWindows.delete(id))
@@ -460,10 +553,20 @@ async function fetchUnknown({
 export function fetchUnknownJiraIssues(options) {
   const task = fetchUnknown(options)
     .catch((err) =>
-      options.logger.warn(
-        { err },
-        'Could not fetch Jira issues first seen at ingest'
-      )
+      logWarn({
+        logger: options.logger,
+        journey: 'JIRA-SYNC',
+        entity: 'JIRA-ISSUES',
+        fn: 'fetchUnknownJiraIssues',
+        message: 'FAILURE',
+        data: { errorCode: err?.code ?? err?.name },
+        event: {
+          category: 'api',
+          action: 'jira-fetch',
+          outcome: 'failure',
+          reason: 'fetch-failed'
+        }
+      })
     )
     .finally(() => background.delete(task))
   background.add(task)

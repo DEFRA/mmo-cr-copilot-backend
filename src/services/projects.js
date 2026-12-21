@@ -1,5 +1,10 @@
 import Boom from '@hapi/boom'
 
+import {
+  DEFAULT_SPRINT_ANCHOR,
+  DEFAULT_SPRINT_LENGTH_DAYS
+} from '#/schemas/project.js'
+import { buildJiraSprints, loadFreshSprints } from '#/services/jira-sprints.js'
 import { PAYLOADS_COLLECTION, toPayload } from '#/services/payloads.js'
 
 export const PROJECTS_COLLECTION = 'projects'
@@ -16,8 +21,6 @@ const sameKeys = (a, b) =>
   a.length === b.length && a.every((key, i) => key === b[i])
 
 const DUPLICATE_KEY_ERROR = 11000
-const DEFAULT_SPRINT_CADENCE_DAYS = 14
-const DEFAULT_SPRINT_ANCHOR = '2026-07-08T00:00:00.000Z'
 
 const toDate = (value) => (value ? new Date(value) : undefined)
 const toIso = (value) => (value instanceof Date ? value.toISOString() : value)
@@ -149,9 +152,10 @@ async function prepareJiraKeyChange(collection, slug, jira, $set, $unset) {
     $set['jira.lastSyncedAt'] = null
     $set['jira.detectedStatuses'] = []
     $set['jira.detectedStatusesAt'] = null
-    if (jira.boardId === undefined) {
-      $unset['jira.boardId'] = ''
-    }
+    // The board belongs to the old key; discovery picks one again (ADR 0016).
+    $unset['jira.boardId'] = ''
+    $unset['jira.boardLabel'] = ''
+    $unset['jira.boardSource'] = ''
   }
   return filter
 }
@@ -386,10 +390,10 @@ export async function findProjectPayloads(db, projectSlug, { from, to } = {}) {
 // Generates count sprint objects based on the project sprint calendar.
 export function getProjectSprints(project, count = 5, now = new Date()) {
   const calendar = project?.sprintCalendar || {
-    cadenceDays: DEFAULT_SPRINT_CADENCE_DAYS,
+    cadenceDays: DEFAULT_SPRINT_LENGTH_DAYS,
     anchorDate: new Date(DEFAULT_SPRINT_ANCHOR)
   }
-  const cadenceDays = calendar.cadenceDays ?? DEFAULT_SPRINT_CADENCE_DAYS
+  const cadenceDays = calendar.cadenceDays ?? DEFAULT_SPRINT_LENGTH_DAYS
   const anchorDate = calendar.anchorDate
     ? new Date(calendar.anchorDate)
     : new Date(DEFAULT_SPRINT_ANCHOR)
@@ -416,37 +420,77 @@ export function getProjectSprints(project, count = 5, now = new Date()) {
   return sprints
 }
 
+const toCadenceSprint = (sprint) => ({
+  id: null,
+  index: sprint.index,
+  label: sprint.label,
+  start: sprint.start.toISOString(),
+  end: sprint.end.toISOString(),
+  state: 'cadence'
+})
+
 /**
- * Sprints from the project's Jira board when one is set, newest first, or the
- * fixed cadence when Jira is unset or unreachable.
+ * Newest-first sprints from the project's Jira board (cached, refreshed when
+ * stale) or, when there is none or Jira has nothing usable, the fixed cadence.
  */
 export async function resolveProjectSprints(
   project,
   jira,
-  { count = 5, now = new Date(), logger } = {}
+  { db, count = 5, now = new Date(), logger } = {}
 ) {
   const boardId = project?.jira?.boardId
-  if (!boardId || !jira?.isConfigured()) {
-    return getProjectSprints(project, count, now)
-  }
-  try {
-    const board = await jira.getBoardSprints(boardId)
-    const mapped = board
-      .filter((s) => s.startDate)
-      .sort((a, b) => new Date(a.startDate) - new Date(b.startDate))
-      .map((s, i) => ({
-        index: i + 1,
-        name: s.name,
-        label: s.name,
-        start: new Date(s.startDate),
-        end: new Date(s.completeDate || s.endDate || now)
-      }))
-    if (mapped.length === 0) {
-      return getProjectSprints(project, count, now)
+  if (boardId && jira?.isConfigured()) {
+    const cached = await loadFreshSprints({
+      db,
+      client: jira,
+      boardId,
+      project,
+      now,
+      logger
+    })
+    const sprints = buildJiraSprints(cached, { count, now, logger, project })
+    if (sprints) {
+      return {
+        source: 'jira',
+        board: {
+          id: boardId,
+          label: project.jira.boardLabel ?? `Board ${boardId}`
+        },
+        sprints
+      }
     }
-    return mapped.reverse().slice(0, count)
-  } catch (err) {
-    logger?.warn({ err }, 'Jira board sprints unavailable; using the cadence')
-    return getProjectSprints(project, count, now)
   }
+  return {
+    source: 'cadence',
+    board: null,
+    sprints: getProjectSprints(project, count, now).map(toCadenceSprint)
+  }
+}
+
+// Sets (admin) or clears (none) the project's Jira board; null when the project is gone.
+export async function setSprintSource(db, slug, board) {
+  const collection = db.collection(PROJECTS_COLLECTION)
+  await collection.updateOne(
+    { slug, jira: { $type: 'null' } },
+    { $set: { jira: {} } }
+  )
+  const update = board
+    ? {
+        $set: {
+          'jira.boardId': board.id,
+          'jira.boardLabel': board.label,
+          'jira.boardSource': 'admin',
+          updatedAt: new Date()
+        }
+      }
+    : {
+        $set: { 'jira.boardSource': 'none', updatedAt: new Date() },
+        $unset: { 'jira.boardId': '', 'jira.boardLabel': '' }
+      }
+  const result = await collection.findOneAndUpdate(
+    { slug, archivedAt: null },
+    update,
+    { returnDocument: 'after' }
+  )
+  return result ? toProject(result) : null
 }

@@ -57,6 +57,32 @@ describe('#auth routes', () => {
     expect((await authorize(asUser(OUTSIDER))).statusCode).toBe(403)
   })
 
+  test('Should not log the caller object id when no role mapping applies', async () => {
+    const { authRoutes } = await import('./auth.js')
+    const route = authRoutes.find(({ path }) => path === '/api/auth/authorize')
+    const logger = { warn: vi.fn() }
+    const oid = OUTSIDER.oid
+    const request = {
+      logger,
+      auth: { credentials: { oid, roles: [], allowedProjects: [] } }
+    }
+
+    expect(() => route.handler(request, {})).toThrow(
+      'No assigned roles in this application'
+    )
+
+    const [fields, message] = logger.warn.mock.calls[0]
+    expect(message).toMatch(
+      /^\[AUTHORIZATION\]\[ROLE-MAPPING\]\[authorize\]\[FAILURE\]/
+    )
+    expect(fields.event).toMatchObject({
+      category: 'iam',
+      action: 'authorize',
+      reason: 'no-role-mapping'
+    })
+    expect(JSON.stringify(logger.warn.mock.calls)).not.toContain(oid)
+  })
+
   test('Should return the project user’s roles without the groups', async () => {
     const { statusCode, result } = await authorize(asUser(PROJECT_USER))
 

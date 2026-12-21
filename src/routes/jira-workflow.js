@@ -1,5 +1,6 @@
 import Boom from '@hapi/boom'
 
+import { logInfo } from '#/common/helpers/logging/trace-log.js'
 import { loadProject, PROJECT_ROLES } from '#/common/helpers/project-access.js'
 import { AUDIT_ACTIONS, AUDIT_ENTITIES } from '#/schemas/audit-log.js'
 import {
@@ -87,9 +88,16 @@ export const jiraWorkflowRoutes = [
         request.logger
       )
 
-      request.logger.info(
-        `Saved Jira workflow version ${after.version} for ${project.slug}`
-      )
+      logInfo({
+        logger: request.logger,
+        journey: 'JIRA-WORKFLOW',
+        reference: project.slug,
+        entity: 'WORKFLOW',
+        fn: 'handler',
+        message: 'SUCCESS',
+        data: { version: after.version },
+        event: { category: 'api', action: 'workflow-save', outcome: 'success' }
+      })
 
       return h.response(
         presentWorkflow({

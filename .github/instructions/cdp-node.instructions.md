@@ -34,19 +34,43 @@ in tests.
 
 ## Logging — pino, ECS format
 
-Use the request or server logger so trace correlation is preserved:
+Log through `#/common/helpers/logging/trace-log.js` and pass the request or server logger so trace
+correlation is preserved ([ADR 0015](../../docs/adr/0015-cdp-safe-structured-logging.md)):
 
 ```js
-// WRONG
+// WRONG — console, interpolated text, a token CDP masks ("user"), an Entra oid
 console.log('stored payload', payload)
+request.logger.warn(
+  { user: { id: oid } },
+  `Signed-in user ${oid} has no role mapping`
+)
 
 // CORRECT
-request.logger.info(`Stored analytics payload for ${repository}#${prNumber}`)
-request.logger.error({ err: error }, 'Backend request failed')
+logInfo({
+  logger: request.logger,
+  journey: 'INGEST',
+  reference: `${repository}#${prNumber}`,
+  entity: 'PAYLOAD',
+  fn: 'savePayload',
+  message: 'SUCCESS'
+})
+logError({
+  logger: request.logger,
+  journey: 'SONAR',
+  entity: 'METRICS',
+  fn: 'fetchMetrics',
+  message: 'FAILURE',
+  error
+})
 ```
 
-- An error goes in the `err` property of the merge object, not in the message.
-- Never log request bodies, tokens, connection strings, or personal data.
+- An error goes in `error`; it is masked and written to the ECS `error.*` fields.
+- Tokens are string literals free of CDP masking keywords (`user`, `name`, `address`, `postcode`, `pass`, ...);
+  `log-structure.cdp.test.js` enforces this against CDP's own pipeline.
+- Structured detail goes in ECS `event` (`category`, `action`, `outcome`, `reason`); other custom fields are
+  dropped by CDP.
+- Never log request bodies, tokens, connection strings, or personal data — including the Entra `oid` or a `user`
+  object.
 - `/health` is excluded from request logging by `loggerOptions.ignorePaths` — keep it that way.
 
 ## Tracing

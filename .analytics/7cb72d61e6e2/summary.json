@@ -1,0 +1,71 @@
+{
+  "schema": "ai-attribution/2",
+  "id": "7cb72d61e6e2",
+  "extensionVersion": "1.1.1",
+  "totals": {
+    "aiCompletion": 0,
+    "aiChat": 0,
+    "aiAgent": 125,
+    "aiModified": 1,
+    "pasted": 0,
+    "typed": 1,
+    "untracked": 3333
+  },
+  "fileCount": 72,
+  "signals": {
+    "agentHooks": "installed",
+    "completionKeys": "enabled",
+    "usage": "captured"
+  },
+  "usage": {
+    "source": "mixed",
+    "split": "per-request",
+    "sessions": [
+      {
+        "agent": "GitHub Copilot Chat",
+        "splitAcross": 2,
+        "models": [
+          {
+            "model": "claude-opus-5.5",
+            "requests": 31,
+            "inputTokens": 6088327,
+            "outputTokens": 37227,
+            "cacheReadTokens": 6011373,
+            "cacheCreationTokens": 76893,
+            "reasoningTokens": 4119,
+            "credits": 233.1517
+          }
+        ]
+      },
+      {
+        "agent": "GitHub Copilot (VS Code)",
+        "splitAcross": 1,
+        "models": [
+          {
+            "model": "claude-sonnet-5.5",
+            "requests": 26,
+            "inputTokens": 1022183,
+            "outputTokens": 14862,
+            "cacheReadTokens": 854753,
+            "cacheCreationTokens": 167370,
+            "reasoningTokens": 2593,
+            "credits": 65.264
+          }
+        ]
+      }
+    ],
+    "totals": {
+      "requests": 57,
+      "inputTokens": 7110510,
+      "outputTokens": 52089,
+      "cacheReadTokens": 6866126,
+      "cacheCreationTokens": 244263,
+      "reasoningTokens": 6712,
+      "credits": 298.4157
+    },
+    "window": {
+      "from": "2026-11-12T15:12:34.128Z",
+      "to": "2026-11-25T15:14:21.546Z"
+    }
+  }
+}

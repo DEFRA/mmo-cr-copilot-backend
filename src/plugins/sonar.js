@@ -1,3 +1,4 @@
+import { logInfo } from '#/common/helpers/logging/trace-log.js'
 import { config } from '#/config.js'
 import { createSonarClient } from '#/services/sonar.js'
 import { createSonarSnapshotReader } from '#/services/sonar-snapshots.js'
@@ -15,9 +16,14 @@ export const sonar = {
       server.decorate('request', 'sonar', () => client, { apply: true })
 
       if (useSnapshots) {
-        server.logger.info(
-          'SonarCloud snapshot fallback is on (local development only)'
-        )
+        logInfo({
+          logger: server.logger,
+          journey: 'SONAR',
+          entity: 'SNAPSHOT-FALLBACK',
+          fn: 'register',
+          message: 'ENABLED',
+          event: { category: 'configuration', action: 'snapshot-fallback' }
+        })
       } else {
         server.events.on('start', () => {
           // Diagnostic only — a bad token never blocks startup.

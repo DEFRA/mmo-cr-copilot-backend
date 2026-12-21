@@ -1,9 +1,29 @@
+import { logError } from '#/common/helpers/logging/trace-log.js'
+
+function logLockFailure(logger, resource) {
+  if (!logger) {
+    return
+  }
+  logError({
+    logger,
+    journey: 'LOCK',
+    reference: resource,
+    entity: 'MONGO-LOCK',
+    fn: 'acquireLock',
+    message: 'FAILURE',
+    event: {
+      category: 'database',
+      action: 'lock-acquire',
+      outcome: 'failure',
+      reason: 'lock-unavailable'
+    }
+  })
+}
+
 export async function acquireLock(locker, resource, logger) {
   const lock = await locker.lock(resource)
   if (!lock) {
-    if (logger) {
-      logger.error(`Failed to acquire lock for ${resource}`)
-    }
+    logLockFailure(logger, resource)
     return null
   }
   return lock

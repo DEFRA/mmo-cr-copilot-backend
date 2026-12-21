@@ -1,5 +1,10 @@
 import Boom from '@hapi/boom'
 
+import {
+  logDebug,
+  logInfo,
+  logWarn
+} from '#/common/helpers/logging/trace-log.js'
 import { config } from '#/config.js'
 import {
   TOKEN_ERRORS,
@@ -35,19 +40,22 @@ function forbidden(message, header) {
   return err
 }
 
-function logFailure(request, code, oid) {
-  request.logger?.warn(
-    {
-      event: {
-        category: 'authentication',
-        action: 'token-validation',
-        outcome: 'failure',
-        reason: code === TOKEN_ERRORS.overage ? 'group-overage' : code
-      },
-      ...(oid ? { user: { id: oid } } : {})
-    },
-    'Access token rejected'
-  )
+function logFailure(request, code) {
+  const reason = code === TOKEN_ERRORS.overage ? 'group-overage' : code
+  logWarn({
+    logger: request.logger,
+    journey: 'AUTHENTICATION',
+    entity: 'ACCESS-TOKEN',
+    fn: 'logFailure',
+    message: 'FAILURE',
+    data: { reason },
+    event: {
+      category: 'authentication',
+      action: 'token-validation',
+      outcome: 'failure',
+      reason
+    }
+  })
 }
 
 function toBoom(request, error) {
@@ -85,6 +93,18 @@ function createScheme(options) {
       } catch (error) {
         throw toBoom(request, error)
       }
+      logDebug({
+        logger: request.logger,
+        journey: 'AUTHENTICATION',
+        entity: 'ACCESS-TOKEN',
+        fn: 'authenticate',
+        message: 'SUCCESS',
+        event: {
+          category: 'authentication',
+          action: 'token-validation',
+          outcome: 'success'
+        }
+      })
 
       const roles = await resolveUserRoles(request.db, claims)
       return h.authenticated({ credentials: { ...claims, ...roles } })
@@ -130,19 +150,34 @@ export const entraAuth = {
             }
           )
         } catch (error) {
-          server.logger.warn(
-            { err: error?.code ?? error?.message, version },
-            'Could not warm the Entra signing keys'
-          )
+          logWarn({
+            logger: server.logger,
+            journey: 'AUTHENTICATION',
+            entity: 'SIGNING-KEYS',
+            fn: 'warmKeys',
+            message: 'FAILURE',
+            data: { version, code: error?.code },
+            event: {
+              category: 'authentication',
+              action: 'key-warm',
+              outcome: 'failure',
+              reason: 'jwks-warm-failed'
+            }
+          })
         }
       }
       const warm = async () => {
         const settings = readAuthSettings()
         const acceptV1 = settings.acceptV1Tokens === true
         if (acceptV1) {
-          server.logger.info(
-            'Entra v1.0 access tokens are accepted (AUTH_ACCEPT_V1_TOKENS)'
-          )
+          logInfo({
+            logger: server.logger,
+            journey: 'AUTHENTICATION',
+            entity: 'ACCESS-TOKEN',
+            fn: 'warm',
+            message: 'V1-TOKENS-ACCEPTED',
+            event: { category: 'configuration', action: 'accept-v1-tokens' }
+          })
         }
         if (options.jwks || settings.devBypass || !settings.tenantId) {
           return

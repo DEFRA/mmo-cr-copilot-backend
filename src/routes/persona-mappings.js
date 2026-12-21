@@ -1,5 +1,6 @@
 import Boom from '@hapi/boom'
 
+import { logInfo } from '#/common/helpers/logging/trace-log.js'
 import { loadProject, PROJECT_ROLES } from '#/common/helpers/project-access.js'
 import { AUDIT_ACTIONS, AUDIT_ENTITIES } from '#/schemas/audit-log.js'
 import {
@@ -73,9 +74,16 @@ export const personaMappings = [
         request.logger
       )
 
-      request.logger.info(
-        `Set persona '${persona}' for GitHub handle '${githubHandle}' in ${project.slug}`
-      )
+      logInfo({
+        logger: request.logger,
+        journey: 'PERSONA-MAPPING',
+        reference: project.slug,
+        entity: 'PERSONA-MAPPING',
+        fn: 'handler',
+        message: 'SUCCESS',
+        data: { persona },
+        event: { category: 'api', action: 'persona-set', outcome: 'success' }
+      })
 
       return h.response(mapping)
     }
@@ -118,9 +126,19 @@ export const personaMappings = [
         request.logger
       )
 
-      request.logger.info(
-        `Removed persona mapping for GitHub handle '${githubHandle}' in ${project.slug}`
-      )
+      logInfo({
+        logger: request.logger,
+        journey: 'PERSONA-MAPPING',
+        reference: project.slug,
+        entity: 'PERSONA-MAPPING',
+        fn: 'handler',
+        message: 'REMOVED',
+        event: {
+          category: 'api',
+          action: 'persona-remove',
+          outcome: 'success'
+        }
+      })
 
       return h.response().code(statusNoContent)
     }

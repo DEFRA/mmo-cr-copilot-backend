@@ -58,6 +58,7 @@ const fakeClient = (over = {}) => ({
     { name: 'Done', categoryKey: 'done' }
   ]),
   getBoardSprints: vi.fn(async () => []),
+  discoverBoards: vi.fn(async () => []),
   searchIssues: vi.fn(async () => ({ issues: [], isLast: true })),
   fetchIssuesByKey: vi.fn(async (db, options) => {
     await storeRequested(db, options)

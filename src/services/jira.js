@@ -1,3 +1,4 @@
+import { logWarn } from '#/common/helpers/logging/trace-log.js'
 import { config } from '#/config.js'
 import { HTTP_STATUS } from '#/common/constants/http-status.js'
 import { createLogger } from '#/common/helpers/logging/logger.js'
@@ -48,6 +49,7 @@ const ISSUE_FIELDS = [
 const DUPLICATE_KEY_ERROR = 11000
 const SEARCH_PAGE_SIZE = 50
 const SPRINT_PAGE_SIZE = 50
+const BOARD_PAGE_SIZE = 50
 const RETRY_BASE_MS = 500
 const RETRY_JITTER = 0.3
 const THROTTLED = new Set([
@@ -119,9 +121,20 @@ function createRequester(settings) {
       throw await jiraError(response)
     }
     const delay = retryDelayMs(response, attempt)
-    logger.warn(
-      `Jira returned ${response.status}; retrying in ${Math.round(delay)} ms`
-    )
+    logWarn({
+      logger,
+      journey: 'JIRA',
+      entity: 'JIRA-REQUEST',
+      fn: 'request',
+      message: 'RETRY',
+      data: { statusCode: response.status, delayMs: Math.round(delay) },
+      event: {
+        category: 'api',
+        action: 'jira-request',
+        outcome: 'failure',
+        reason: 'throttled'
+      }
+    })
     await sleep(delay)
     return request(pathname, init, attempt + 1)
   }
@@ -278,7 +291,20 @@ async function isVisible(ctx, key) {
     if (err.status !== HTTP_STATUS.notFound) {
       throw err
     }
-    ctx.logger.warn(`Jira project ${key} is not visible to the Jira account`)
+    logWarn({
+      logger: ctx.logger,
+      journey: 'JIRA',
+      reference: key,
+      entity: 'JIRA-PROJECT',
+      fn: 'isVisible',
+      message: 'NOT-FOUND',
+      event: {
+        category: 'api',
+        action: 'jira-project-visibility',
+        outcome: 'failure',
+        reason: 'not-visible'
+      }
+    })
     return false
   }
 }
@@ -312,16 +338,29 @@ async function fetchBatch(ctx, db, query, batch, retried = false) {
     if (err.status !== HTTP_STATUS.badRequest) {
       throw err
     }
-    return retryWithoutNamedKeys(ctx, db, query, batch, retried, err)
+    return retryWithoutRejectedKeys(ctx, db, query, batch, retried, err)
   }
 }
 
 // Jira refuses a whole search over one bad key; retry once without the keys it names.
-async function retryWithoutNamedKeys(ctx, db, query, batch, retried, err) {
+async function retryWithoutRejectedKeys(ctx, db, query, batch, retried, err) {
   const named = new Set(keysIn(err.jiraMessages ?? []))
   const rest = batch.filter((k) => !named.has(k))
   if (retried || named.size === 0 || rest.length === batch.length) {
-    ctx.logger.warn(`Jira refused a search for ${batch.length} issue key(s)`)
+    logWarn({
+      logger: ctx.logger,
+      journey: 'JIRA',
+      entity: 'JIRA-SEARCH',
+      fn: 'retryWithoutRejectedKeys',
+      message: 'FAILURE',
+      data: { keyCount: batch.length },
+      event: {
+        category: 'api',
+        action: 'jira-search',
+        outcome: 'failure',
+        reason: 'search-refused'
+      }
+    })
     return { fetched: [], unresolved: batch }
   }
   const retry = rest.length
@@ -387,16 +426,45 @@ async function getStoryPointsFieldId(ctx) {
   return match?.id ?? null
 }
 
-/** Active and closed sprints of a Jira board, oldest first. */
+/** Active, closed and future sprints of a Jira board, oldest first. */
 async function getBoardSprints(ctx, boardId) {
   if (!ctx.isConfigured() || !Number.isInteger(boardId) || boardId < 1) {
     return []
   }
   return collectPages((startAt) =>
     ctx.request(
-      `/rest/agile/1.0/board/${boardId}/sprint?state=active,closed&maxResults=${SPRINT_PAGE_SIZE}&startAt=${startAt}`
+      `/rest/agile/1.0/board/${boardId}/sprint?state=active,closed,future&maxResults=${SPRINT_PAGE_SIZE}&startAt=${startAt}`
     )
   )
+}
+
+const toBoard = (board) => ({ id: board.id, label: board.name ?? '' })
+
+/** Scrum boards of a Jira project as `{ id, label }`; boards located in other projects are dropped when any match. */
+async function discoverBoards(ctx, projectKey) {
+  if (!ctx.isConfigured() || !JIRA_PROJECT_KEY_PATTERN.test(projectKey ?? '')) {
+    return []
+  }
+  const boards = (
+    await collectPages((startAt) =>
+      ctx.request(
+        `/rest/agile/1.0/board?projectKeyOrId=${encodeURIComponent(projectKey)}&type=scrum&maxResults=${BOARD_PAGE_SIZE}&startAt=${startAt}`
+      )
+    )
+  ).filter((board) => Number.isInteger(board?.id))
+  const located = boards.filter(
+    (board) => board.location?.projectKey === projectKey
+  )
+  return (located.length > 0 ? located : boards).map(toBoard)
+}
+
+/** One Jira board as `{ id, label, type }`, or null when Jira is not configured. */
+async function getBoard(ctx, boardId) {
+  if (!ctx.isConfigured() || !Number.isInteger(boardId) || boardId < 1) {
+    return null
+  }
+  const board = await ctx.request(`/rest/agile/1.0/board/${boardId}`)
+  return { ...toBoard(board), type: board.type }
 }
 
 // Creates a Jira Cloud client for issue search and PR-scoped issue fetching.
@@ -441,6 +509,8 @@ export function createJiraClient(options = {}) {
     visibleProjectKeys: (keys) => visibleProjectKeys(ctx, keys),
     getStoryPointsFieldId: () => getStoryPointsFieldId(ctx),
     getBoardSprints: (boardId) => getBoardSprints(ctx, boardId),
+    discoverBoards: (projectKey) => discoverBoards(ctx, projectKey),
+    getBoard: (boardId) => getBoard(ctx, boardId),
     getProjectStatuses: (projectKey) => getProjectStatuses(ctx, projectKey)
   }
 }

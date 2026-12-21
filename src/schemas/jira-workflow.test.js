@@ -126,10 +126,13 @@ describe('#jiraWorkflowPayloadSchema', () => {
       expect(() => workflowFailAction(req, null, error)).toThrow(
         "'Done' is in more than one stage"
       )
-      expect(req.logger.warn).toHaveBeenCalledWith(
-        { validation: { paths: [{ path: 'stages', type: 'workflow.rule' }] } },
-        'Request failed validation'
+      const [fields, logged] = req.logger.warn.mock.calls[0]
+      expect(logged).toMatch(
+        /^\[VALIDATION\]\[REQUEST\]\[workflowFailAction\]\[FAILURE\]/
       )
+      expect(logged).toContain('workflow.rule')
+      expect(fields.event.reason).toBe('workflow-rule')
+      expect(logged).not.toContain('Done')
     })
 
     test('Should keep the generic message for any other validation error', () => {

@@ -1,0 +1,22 @@
+{
+  "schema": "ai-attribution-file/2",
+  "path": "src/services/role-mappings.js",
+  "added": 13,
+  "counts": {
+    "aiCompletion": 0,
+    "aiChat": 0,
+    "aiAgent": 2,
+    "aiModified": 0,
+    "pasted": 0,
+    "typed": 0,
+    "untracked": 11
+  },
+  "ranges": {
+    "ai-agent": "356-357",
+    "untracked": "5,346-355"
+  },
+  "ai": [
+    [356, "a", "9845a6a3", 0],
+    [357, "a", "ee44a98c", 0]
+  ]
+}

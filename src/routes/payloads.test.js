@@ -180,7 +180,7 @@ describe('#payloads routes', () => {
         ...logger.warn.mock.calls
       ])
 
-      expect(logged).toContain('schemaVersion=2')
+      expect(logged).toMatch(/schemaVersion\\?":2/)
       expect(logged).not.toContain('SECRET-TITLE')
       expect(logged).not.toContain('LEAK-7')
     })

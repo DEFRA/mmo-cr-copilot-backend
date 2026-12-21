@@ -1,0 +1,17 @@
+{
+  "schema": "ai-attribution-file/2",
+  "path": "src/services/jira-boards.js",
+  "added": 80,
+  "counts": {
+    "aiCompletion": 0,
+    "aiChat": 0,
+    "aiAgent": 0,
+    "aiModified": 0,
+    "pasted": 0,
+    "typed": 0,
+    "untracked": 80
+  },
+  "ranges": {
+    "untracked": "1-4,6-7,9-16,18-19,21-84"
+  }
+}

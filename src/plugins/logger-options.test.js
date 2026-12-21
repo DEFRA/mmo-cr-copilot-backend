@@ -65,4 +65,93 @@ describe('#loggerOptions', () => {
       vi.resetModules()
     }
   })
+
+  describe('Shared log destination', () => {
+    afterEach(() => {
+      vi.doUnmock('@defra/cdp-auditing')
+      vi.resetModules()
+    })
+
+    test('Should share one destination between the app, request and audit loggers for ECS', async () => {
+      const previous = { ...process.env }
+      process.env.LOG_FORMAT = 'ecs'
+      const setAuditDestination = vi.fn()
+      vi.resetModules()
+      vi.doMock('@defra/cdp-auditing', () => ({ setAuditDestination }))
+
+      try {
+        const { logDestination } = await import('./logger-options.js')
+        const { requestLogger } = await import('./request-logger.js')
+
+        expect(logDestination).toBeDefined()
+        expect(requestLogger.options.stream).toBe(logDestination)
+        expect(setAuditDestination).toHaveBeenCalledWith(logDestination)
+      } finally {
+        process.env = previous
+      }
+    })
+
+    test('Should keep the pino-pretty stream and set no shared destination', async () => {
+      const previous = { ...process.env }
+      process.env.LOG_FORMAT = 'pino-pretty'
+      const setAuditDestination = vi.fn()
+      vi.resetModules()
+      vi.doMock('@defra/cdp-auditing', () => ({ setAuditDestination }))
+
+      try {
+        const { logDestination, loggerOptions: prettyOptions } =
+          await import('./logger-options.js')
+        const { requestLogger } = await import('./request-logger.js')
+
+        expect(logDestination).toBeUndefined()
+        expect(requestLogger.options.stream).toBe(prettyOptions.stream)
+        expect(setAuditDestination).not.toHaveBeenCalled()
+      } finally {
+        process.env = previous
+      }
+    })
+  })
+
+  describe('Request messages', () => {
+    test('Should leave the path out of the request complete message', () => {
+      const request = {
+        method: 'put',
+        path: '/api/projects/CRAR/user-groups',
+        raw: { res: { headersSent: true, statusCode: 404 } }
+      }
+
+      expect(loggerOptions.customRequestCompleteMessage(request, 3)).toBe(
+        '[HTTP][REQUEST][onResponse][COMPLETE][{"method":"PUT","statusCode":404,"durationMs":3}]'
+      )
+    })
+
+    test('Should mask personal data in the request error message', () => {
+      expect(
+        loggerOptions.customRequestErrorMessage(
+          {},
+          new Error('dup [key]\n jane@example.com')
+        )
+      ).toBe('[HTTP][REQUEST][onRequestError][FAILURE][dup key REDACTED-EMAIL]')
+    })
+  })
+
+  test('Should mask personal data in logged errors for ECS', async () => {
+    const previous = { ...process.env }
+    process.env.LOG_FORMAT = 'ecs'
+    vi.resetModules()
+
+    try {
+      const { loggerOptions: ecsOptions } = await import('./logger-options.js')
+      const formatted = ecsOptions.formatters.log({
+        err: new Error('No account for jane@example.com')
+      })
+
+      expect(formatted.error.message).toBe('No account for REDACTED-EMAIL')
+      expect(JSON.stringify(formatted)).not.toContain('jane@example.com')
+      expect(ecsOptions.formatters.log({ a: 1 })).not.toHaveProperty('error')
+    } finally {
+      process.env = previous
+      vi.resetModules()
+    }
+  })
 })

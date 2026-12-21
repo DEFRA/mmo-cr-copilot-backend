@@ -1,6 +1,7 @@
 import {
   PROJECT_ROLES,
   hasRole,
+  assertProjectRole,
   isDashboardAdmin,
   resolveProjectRole
 } from '#/common/helpers/project-access.js'
@@ -64,6 +65,34 @@ describe('#project-access', () => {
       expect(isDashboardAdmin({ roles: ['Dashboard.Admin'] })).toBe(true)
       expect(isDashboardAdmin({ roles: ['Dashboard.User'] })).toBe(false)
       expect(isDashboardAdmin(null)).toBe(false)
+    })
+  })
+
+  describe('#assertProjectRole', () => {
+    test('Should log an access denial without the caller object id', () => {
+      const oid = '55555555-5555-4555-8555-555555555555'
+      const logger = { warn: vi.fn() }
+      const request = {
+        logger,
+        auth: { credentials: { oid, roles: [], projectRoles: {} } }
+      }
+
+      expect(() => assertProjectRole(request, project)).toThrow(
+        "Project 'CRAR' not found"
+      )
+
+      const [fields, message] = logger.warn.mock.calls[0]
+      expect(message).toMatch(
+        /^\[AUTHORIZATION\]\[PROJECT-ACCESS\]\[logDenied\]\[FAILURE\]/
+      )
+      expect(fields.event).toMatchObject({
+        category: 'iam',
+        action: 'project-access',
+        outcome: 'failure',
+        reason: 'project'
+      })
+      expect(fields.user).toBeUndefined()
+      expect(JSON.stringify(logger.warn.mock.calls)).not.toContain(oid)
     })
   })
 })

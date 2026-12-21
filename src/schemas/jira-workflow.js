@@ -1,6 +1,7 @@
 import Boom from '@hapi/boom'
 import Joi from 'joi'
 
+import { logWarn } from '#/common/helpers/logging/trace-log.js'
 import { failAction } from '#/common/helpers/fail-action.js'
 import {
   MAX_STATUS_LENGTH,
@@ -53,9 +54,19 @@ export function workflowFailAction(request, h, error) {
   if (!broken) {
     return failAction(request, h, error)
   }
-  request.logger.warn(
-    { validation: { paths: [{ path: 'stages', type: WORKFLOW_RULE }] } },
-    'Request failed validation'
-  )
+  logWarn({
+    logger: request.logger,
+    journey: 'VALIDATION',
+    entity: 'REQUEST',
+    fn: 'workflowFailAction',
+    message: 'FAILURE',
+    data: { errorType: 'validation', issueCount: 1, types: WORKFLOW_RULE },
+    event: {
+      category: 'web',
+      action: 'validate-request',
+      outcome: 'failure',
+      reason: 'workflow-rule'
+    }
+  })
   throw Boom.badRequest(broken.context.rule)
 }

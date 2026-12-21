@@ -1,0 +1,29 @@
+{
+  "schema": "ai-attribution-file/2",
+  "path": "src/services/complexity.js",
+  "added": 35,
+  "counts": {
+    "aiCompletion": 0,
+    "aiChat": 0,
+    "aiAgent": 9,
+    "aiModified": 0,
+    "pasted": 0,
+    "typed": 0,
+    "untracked": 26
+  },
+  "ranges": {
+    "ai-agent": "358,361-364,367,375,459,466",
+    "untracked": "3,351-357,360,365-366,370-374,436-439,460-465"
+  },
+  "ai": [
+    [358, "a", "9845a6a3", 0],
+    [361, "a", "ad2a9f0f", 0],
+    [362, "a", "9f0bbf9e", 0],
+    [363, "a", "9fd7616b", 0],
+    [364, "a", "c2ab72b0", 0],
+    [367, "a", "843d7fea", 0],
+    [375, "a", "9845a6a3", 0],
+    [459, "a", "099bf412", 0],
+    [466, "a", "ce68cc55", 0]
+  ]
+}

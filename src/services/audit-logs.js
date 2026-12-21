@@ -1,4 +1,5 @@
 import { audit } from '@defra/cdp-auditing'
+import { logError } from '#/common/helpers/logging/trace-log.js'
 
 export const AUDIT_LOGS_COLLECTION = 'audit-logs'
 
@@ -63,7 +64,20 @@ export async function recordAuditEvent(
   try {
     await db.collection(AUDIT_LOGS_COLLECTION).insertOne(event)
   } catch (error) {
-    logger?.error(error, `Failed to persist audit entry for ${action}`)
+    logError({
+      logger,
+      journey: 'AUDIT',
+      reference: action,
+      entity: 'AUDIT-ENTRY',
+      fn: 'recordAuditEvent',
+      message: 'FAILURE',
+      error,
+      event: {
+        category: 'database',
+        action: 'audit-persist',
+        outcome: 'failure'
+      }
+    })
   }
 }
 

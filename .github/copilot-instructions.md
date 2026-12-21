@@ -152,7 +152,7 @@ GitHub Actions --> mmo-cr-copilot-dashboard --> mmo-cr-copilot-backend --> Mongo
 
 ## 5. Tech stack (current decisions)
 
-- **Node.js >= 24**, **ES modules only**. No TypeScript, no CommonJS.
+- **Node.js >= 26**, **ES modules only**. No TypeScript, no CommonJS.
 - **Hapi 21** — plugins in `src/plugins`, routes in `src/routes`, business logic in `src/services`,
   external contracts in `src/schemas`, cross-cutting helpers in `src/common`.
 - **convict** — all configuration in `src/config.js`, every value from an environment variable.
@@ -223,8 +223,10 @@ Agents:
 - **Validate at the boundary.** Every route that accepts input declares a joi schema. Handlers assume
   their input is already valid. Unknown keys are stripped, not trusted.
 - **Thin handlers.** Routes build and return; business logic and data access live in `src/services`.
-- **Structured logging.** Use `request.logger` / `server.logger`. Log an error object as
-  `logger.error({ err }, 'message')`. Never log tokens, connection strings, payload bodies or PII.
+- **Structured logging.** Log through `trace-log.js` (`logInfo`/`logWarn`/`logDebug`/`logError`) with
+  `request.logger` / `server.logger`, in the CDP-safe `[JOURNEY][REFERENCE][ENTITY][JS_FUNCTION][MESSAGE]` format
+  (ADR 0015). Pass errors as `error`. Never log tokens, connection strings, payload bodies or PII (including the
+  Entra `oid`).
 - **Outbound calls go through the CDP proxy.** Use `createProxyDispatcher()` for third-party hosts.
   Internal platform services are called directly.
 - **Optional integrations degrade gracefully** and never block startup.

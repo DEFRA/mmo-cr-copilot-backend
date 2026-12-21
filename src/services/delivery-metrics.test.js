@@ -591,6 +591,66 @@ describe('#computeDeliveryMetrics', () => {
       })
     })
 
+    describe('With a Jira board', () => {
+      const sprint = (sprintId, start, end, state = 'closed') => ({
+        boardId: 7,
+        sprintId,
+        label: `S${sprintId}`,
+        state,
+        startDate: new Date(start),
+        endDate: new Date(end),
+        completeDate: null,
+        refreshedAt: new Date()
+      })
+      const seed = async () => {
+        await db
+          .collection('projects')
+          .updateOne({ slug: PROJECT }, { $set: { 'jira.boardId': 7 } })
+        await db
+          .collection('payloads')
+          .insertMany([
+            ...[1, 2, 3, 4, 5].map((n) => pr(n, 1 + n, 20)),
+            ...[6, 7, 8, 9, 10].map((n) => pr(n, 30 + n, 10))
+          ])
+      }
+      const lever = (baselineSprintCount) =>
+        computeAiNativeDeliveryLeverage(db, PROJECT, {
+          baselineSprintCount,
+          from: '2026-01-20T00:00:00Z',
+          to: '2026-03-01T00:00:00Z'
+        })
+
+      beforeEach(async () => {
+        await db.collection('jira-sprints').deleteMany({})
+        await seed()
+      })
+
+      test('Should end the baseline at the Nth Jira sprint', async () => {
+        await db
+          .collection('jira-sprints')
+          .insertMany([
+            sprint(1, '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z'),
+            sprint(2, '2026-01-04T00:00:00Z', '2026-01-06T00:00:00Z'),
+            sprint(3, '2026-01-06T00:00:00Z', '2026-01-12T00:00:00Z')
+          ])
+
+        const result = await lever(1)
+
+        // Sprint 1 starts before the first PR, so sprint 2 is the first counted; it ends before the 4th PR.
+        expect(result.ownBaseline.baselineCount).toBe(3)
+      })
+
+      test('Should use the cadence when the board has fewer sprints than needed', async () => {
+        await db
+          .collection('jira-sprints')
+          .insertOne(sprint(2, '2026-01-04T00:00:00Z', '2026-01-06T00:00:00Z'))
+
+        const result = await lever(1 + 1)
+
+        expect(result.ownBaseline.baselineCount).toBe(5)
+      })
+    })
+
     test('Should compare the window with the first sprints of the project', async () => {
       await db
         .collection('payloads')

@@ -170,8 +170,12 @@ describe('#jira-workflow service', () => {
         detectProjectStatuses(client, project, logger)
       ).resolves.toBeNull()
       expect(logger.warn).toHaveBeenCalledWith(
-        { err: expect.any(Error) },
-        `Could not detect Jira statuses for project ${SLUG}`
+        expect.objectContaining({
+          event: expect.objectContaining({ reason: 'detect-failed' })
+        }),
+        expect.stringMatching(
+          /^\[JIRA-WORKFLOW\]\[ALPH\]\[JIRA-STATUSES\]\[detectProjectStatuses\]\[FAILURE\]/
+        )
       )
     })
   })
@@ -283,8 +287,10 @@ describe('#jira-workflow service', () => {
       expect(result.jiraAvailable).toBe(false)
       expect(result.statuses.map((s) => s.name)).toEqual(['in dev', 'Funnel'])
       expect(logger.warn).toHaveBeenCalledWith(
-        { err: expect.any(Error) },
-        'Jira project statuses unavailable'
+        expect.objectContaining({
+          event: expect.objectContaining({ reason: 'statuses-unavailable' })
+        }),
+        expect.stringMatching(/\[liveJiraStatuses\]\[FAILURE\]/)
       )
     })
 

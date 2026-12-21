@@ -1,0 +1,17 @@
+{
+  "schema": "ai-attribution-file/2",
+  "path": ".github/instructions/cdp-node.instructions.md",
+  "added": 30,
+  "counts": {
+    "aiCompletion": 0,
+    "aiChat": 0,
+    "aiAgent": 0,
+    "aiModified": 0,
+    "pasted": 0,
+    "typed": 0,
+    "untracked": 30
+  },
+  "ranges": {
+    "untracked": "37-38,41,43-46,49-64,67-73"
+  }
+}

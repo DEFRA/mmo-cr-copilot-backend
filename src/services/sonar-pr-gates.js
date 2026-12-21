@@ -1,3 +1,4 @@
+import { logWarn } from '#/common/helpers/logging/trace-log.js'
 import { config } from '#/config.js'
 import {
   TIMED_OUT,
@@ -48,10 +49,21 @@ export async function ensurePrQualityGates({
   const work = mapWithConcurrency(batch, CONCURRENCY, (pr) =>
     sonar.getPrMetrics(pr.repository, pr.prNumber, { db }).catch((err) => {
       failed += 1
-      logger.warn(
-        { err },
-        `SonarCloud quality gate unavailable for ${pr.repository}#${pr.prNumber}`
-      )
+      logWarn({
+        logger,
+        journey: 'SONAR',
+        reference: `${pr.repository}#${pr.prNumber}`,
+        entity: 'QUALITY-GATE',
+        fn: 'ensurePrQualityGates',
+        message: 'FAILURE',
+        data: { errorCode: err?.code ?? err?.name },
+        event: {
+          category: 'api',
+          action: 'quality-gate-fetch',
+          outcome: 'failure',
+          reason: 'gate-unavailable'
+        }
+      })
     })
   )
   const outcome = await withinBudget(work, budgetMs)

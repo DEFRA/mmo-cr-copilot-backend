@@ -1,3 +1,8 @@
+import {
+  logError,
+  logInfo,
+  logWarn
+} from '#/common/helpers/logging/trace-log.js'
 import { MongoClient } from 'mongodb'
 import { LockManager } from 'mongo-locks'
 
@@ -26,7 +31,13 @@ export const mongoDb = {
     name: 'mongodb',
     version: '1.0.0',
     register: async function (server, options) {
-      server.logger.info('Setting up MongoDb')
+      logInfo({
+        logger: server.logger,
+        journey: 'MONGO-DB',
+        entity: 'CONNECTION',
+        fn: 'register',
+        message: 'STARTED'
+      })
 
       const client = await MongoClient.connect(options.mongoUrl, {
         ...options.mongoOptions
@@ -38,7 +49,15 @@ export const mongoDb = {
 
       await createIndexes(db, server.logger)
 
-      server.logger.info(`MongoDb connected to ${databaseName}`)
+      logInfo({
+        logger: server.logger,
+        journey: 'MONGO-DB',
+        reference: databaseName,
+        entity: 'CONNECTION',
+        fn: 'register',
+        message: 'SUCCESS',
+        event: { category: 'database', action: 'connect', outcome: 'success' }
+      })
 
       server.decorate('server', 'mongoClient', client)
       server.decorate('server', 'db', db)
@@ -47,11 +66,25 @@ export const mongoDb = {
       server.decorate('request', 'locker', () => locker, { apply: true })
 
       server.events.on('stop', async () => {
-        server.logger.info('Closing Mongo client')
+        logInfo({
+          logger: server.logger,
+          journey: 'MONGO-DB',
+          entity: 'CONNECTION',
+          fn: 'onStop',
+          message: 'STOPPING'
+        })
         try {
           await client.close(true)
         } catch (e) {
-          server.logger.error(e, 'failed to close mongo client')
+          logError({
+            logger: server.logger,
+            journey: 'MONGO-DB',
+            entity: 'CONNECTION',
+            fn: 'onStop',
+            message: 'FAILURE',
+            error: e,
+            event: { category: 'database', action: 'close', outcome: 'failure' }
+          })
         }
       })
     }
@@ -89,9 +122,15 @@ async function collapsePayloadHistory(db, logger) {
 
   if (superseded.length > 0) {
     await collection.deleteMany({ _id: { $in: superseded } })
-    logger?.info(
-      `Collapsed analytics history: removed ${superseded.length} superseded record(s) across ${duplicated.length} pull request(s)`
-    )
+    logInfo({
+      logger,
+      journey: 'MONGO-DB',
+      entity: 'PAYLOAD-HISTORY',
+      fn: 'collapsePayloadHistory',
+      message: 'SUCCESS',
+      data: { removed: superseded.length, groups: duplicated.length },
+      event: { category: 'database', action: 'migrate', outcome: 'success' }
+    })
   }
 }
 
@@ -160,6 +199,10 @@ async function createIndexes(db, logger) {
     .collection('jira-sprint-scope')
     .createIndex({ sprintId: 1 }, { unique: true })
   await db
+    .collection('jira-sprints')
+    .createIndex({ boardId: 1, sprintId: 1 }, { unique: true })
+  await db.collection('jira-sprints').createIndex({ boardId: 1, startDate: -1 })
+  await db
     .collection('jira-issues')
     .createIndex({ projectSlug: 1, resolved: -1 })
   await db
@@ -202,10 +245,20 @@ export async function createSonarKeyIndex(db, logger) {
     if (error?.code !== DUPLICATE_KEY_ERROR) {
       throw error
     }
-    logger?.warn(
-      { error: { code: error.code } },
-      'Could not create unique index on repository SonarCloud keys; resolve duplicate keys'
-    )
+    logWarn({
+      logger,
+      journey: 'MONGO-DB',
+      entity: 'SONAR-KEY-INDEX',
+      fn: 'createSonarKeyIndex',
+      message: 'FAILURE',
+      data: { code: error.code },
+      event: {
+        category: 'database',
+        action: 'create-index',
+        outcome: 'failure',
+        reason: 'duplicate-key'
+      }
+    })
   }
 }
 
@@ -229,9 +282,15 @@ export async function migrateRoleMappingKey(db, logger) {
     }
   }
   if (modifiedCount > 0) {
-    logger?.info(
-      `Renamed groupId to groupName on ${modifiedCount} role mapping(s)`
-    )
+    logInfo({
+      logger,
+      journey: 'MONGO-DB',
+      entity: 'ROLE-MAPPING',
+      fn: 'migrateRoleMappingKey',
+      message: 'SUCCESS',
+      data: { modifiedCount },
+      event: { category: 'database', action: 'migrate', outcome: 'success' }
+    })
   }
 }
 
@@ -247,9 +306,15 @@ export async function removeProjectGroupFields(db, logger) {
     { $unset: { adminGroupIds: '', entraGroupIds: '' } }
   )
   if (modifiedCount > 0) {
-    logger?.info(
-      `Removed retired group arrays from ${modifiedCount} project(s)`
-    )
+    logInfo({
+      logger,
+      journey: 'MONGO-DB',
+      entity: 'PROJECT',
+      fn: 'removeProjectGroupFields',
+      message: 'SUCCESS',
+      data: { modifiedCount },
+      event: { category: 'database', action: 'migrate', outcome: 'success' }
+    })
   }
 }
 
@@ -302,6 +367,13 @@ export async function migrateDefaultProject(db, logger) {
         { $set: { projectSlug: DEFAULT_PROJECT_SLUG } }
       )
 
-    logger?.info('Migrated default project and repository mappings')
+    logInfo({
+      logger,
+      journey: 'MONGO-DB',
+      entity: 'DEFAULT-PROJECT',
+      fn: 'migrateDefaultProject',
+      message: 'SUCCESS',
+      event: { category: 'database', action: 'migrate', outcome: 'success' }
+    })
   }
 }

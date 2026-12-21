@@ -2,6 +2,7 @@ import Boom from '@hapi/boom'
 import { LockManager } from 'mongo-locks'
 import { ObjectId } from 'mongodb'
 
+import { logInfo } from '#/common/helpers/logging/trace-log.js'
 import { config } from '#/config.js'
 import { AUDIT_ACTIONS, AUDIT_ENTITIES } from '#/schemas/audit-log.js'
 import { ROLES, scopeForRole } from '#/schemas/role-mapping.js'
@@ -342,10 +343,18 @@ export async function ensureBootstrapAdmin(db, { groupName, logger } = {}) {
     },
     logger
   )
-  logger?.info(
-    { event: { category: 'iam', action: 'bootstrap-admin-mapping' } },
-    'Created the bootstrap Dashboard Admin role mapping'
-  )
+  logInfo({
+    logger,
+    journey: 'AUTHORIZATION',
+    entity: 'ROLE-MAPPING',
+    fn: 'ensureBootstrapAdmin',
+    message: 'CREATED',
+    event: {
+      category: 'iam',
+      action: 'bootstrap-admin-mapping',
+      outcome: 'success'
+    }
+  })
   return true
 }
 

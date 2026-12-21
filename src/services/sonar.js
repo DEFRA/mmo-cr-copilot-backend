@@ -1,3 +1,8 @@
+import {
+  logError,
+  logInfo,
+  logWarn
+} from '#/common/helpers/logging/trace-log.js'
 import { config } from '#/config.js'
 import { createLogger } from '#/common/helpers/logging/logger.js'
 import { createProxyDispatcher } from '#/common/helpers/proxy.js'
@@ -193,9 +198,21 @@ function createSonarGet(settings) {
     // a token was sent and rejected, retry once anonymously so public projects
     // still work and only genuinely private ones stay unreachable.
     if (response.status === UNAUTHORISED && hasToken) {
-      logger.warn(
-        `Sonar token rejected (401) for ${pathname} — retrying anonymously. Check SONAR_TOKEN is a valid, non-expired SonarCloud user token.`
-      )
+      logWarn({
+        logger,
+        journey: 'SONAR',
+        reference: pathname,
+        entity: 'SONAR-REQUEST',
+        fn: 'get',
+        message: 'RETRY',
+        data: { statusCode: UNAUTHORISED },
+        event: {
+          category: 'api',
+          action: 'sonar-request',
+          outcome: 'failure',
+          reason: 'token-rejected'
+        }
+      })
       response = await fetch(url, requestInit())
     }
     if (!response.ok) {
@@ -226,14 +243,49 @@ async function validateToken(ctx) {
     )
     const body = await response.json()
     if (body?.valid === false) {
-      ctx.logger.error(
-        'SONAR_TOKEN is not valid according to SonarCloud (My Account > Security). Public projects still work anonymously; private projects stay hidden until a valid token is set.'
-      )
+      logError({
+        logger: ctx.logger,
+        journey: 'SONAR',
+        entity: 'SONAR-CREDENTIAL',
+        fn: 'validateToken',
+        message: 'FAILURE',
+        data: { reason: 'invalid-credential' },
+        event: {
+          category: 'authentication',
+          action: 'sonar-credential-validation',
+          outcome: 'failure',
+          reason: 'invalid-credential'
+        }
+      })
     } else {
-      ctx.logger.info('SONAR_TOKEN validated successfully')
+      logInfo({
+        logger: ctx.logger,
+        journey: 'SONAR',
+        entity: 'SONAR-CREDENTIAL',
+        fn: 'validateToken',
+        message: 'SUCCESS',
+        event: {
+          category: 'authentication',
+          action: 'sonar-credential-validation',
+          outcome: 'success'
+        }
+      })
     }
   } catch (error) {
-    ctx.logger.warn({ err: error }, 'Could not validate SONAR_TOKEN at startup')
+    logWarn({
+      logger: ctx.logger,
+      journey: 'SONAR',
+      entity: 'SONAR-CREDENTIAL',
+      fn: 'validateToken',
+      message: 'FAILURE',
+      data: { errorCode: error?.code ?? error?.name },
+      event: {
+        category: 'authentication',
+        action: 'sonar-credential-validation',
+        outcome: 'failure',
+        reason: 'validation-unavailable'
+      }
+    })
   }
 }
 
@@ -354,9 +406,20 @@ async function metricsForProject(ctx, repository, projectKey, { asOf, db }) {
     // A 404 means the mapped project key does not exist or has not been
     // analysed yet — treat it as "not linked" so the panel hides.
     if (isNotFound(error)) {
-      ctx.logger.warn(
-        `Sonar project not found for ${repository} (key=${projectKey}); hiding panel`
-      )
+      logWarn({
+        logger: ctx.logger,
+        journey: 'SONAR',
+        reference: repository,
+        entity: 'SONAR-PROJECT',
+        fn: 'metricsForProject',
+        message: 'NOT-FOUND',
+        event: {
+          category: 'api',
+          action: 'sonar-project-lookup',
+          outcome: 'failure',
+          reason: 'project-not-found'
+        }
+      })
       return notLinked(repository)
     }
     throw error
@@ -476,10 +539,23 @@ async function getOverview(ctx, { asOf, db } = {}) {
     if (metrics && 'projectKey' in metrics && 'ratings' in metrics) {
       return [overviewCard(repository, metrics)]
     }
-    ctx.logger.warn(
-      { err: result.status === 'rejected' ? result.reason : undefined },
-      `Sonar overview: skipping ${repository}`
-    )
+    logWarn({
+      logger: ctx.logger,
+      journey: 'SONAR',
+      reference: repository,
+      entity: 'SONAR-OVERVIEW',
+      fn: 'getOverview',
+      message: 'SKIPPED',
+      data: {
+        reason: result.status === 'rejected' ? 'request-failed' : 'no-metrics'
+      },
+      event: {
+        category: 'api',
+        action: 'sonar-overview',
+        outcome: 'failure',
+        reason: result.status === 'rejected' ? 'request-failed' : 'no-metrics'
+      }
+    })
     return []
   })
 }

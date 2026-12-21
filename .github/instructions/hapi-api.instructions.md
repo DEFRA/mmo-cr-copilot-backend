@@ -61,7 +61,14 @@ options: {
 - Log the cause, return a generic message:
 
 ```js
-request.logger.error({ err: error }, 'Failed to fetch SonarCloud metrics')
+logError({
+  logger: request.logger,
+  journey: 'SONAR',
+  entity: 'METRICS',
+  fn: 'getMetrics',
+  message: 'FAILURE',
+  error
+})
 return Boom.badGateway('Failed to fetch SonarCloud metrics')
 ```
 

@@ -1,3 +1,4 @@
+import { logInfo } from '#/common/helpers/logging/trace-log.js'
 import { config } from '#/config.js'
 import { HTTP_STATUS } from '#/common/constants/http-status.js'
 import { requireIngestToken } from '#/common/helpers/ingest-auth.js'
@@ -27,9 +28,16 @@ export const survival = [
       const { status } = await saveSurvival(request.db, request.payload)
       const { repository, prNumber, windowDays } = request.payload
 
-      request.logger.info(
-        `${status} AI survival for ${repository}#${prNumber} windowDays=${windowDays}`
-      )
+      logInfo({
+        logger: request.logger,
+        journey: 'SURVIVAL',
+        reference: `${repository}#${prNumber}`,
+        entity: 'AI-SURVIVAL',
+        fn: 'handler',
+        message: 'SUCCESS',
+        data: { status, windowDays },
+        event: { category: 'api', action: 'ingest', outcome: 'success' }
+      })
 
       return h
         .response({ status, repository, prNumber, windowDays })
