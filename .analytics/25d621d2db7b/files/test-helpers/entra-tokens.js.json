@@ -1,0 +1,27 @@
+{
+  "schema": "ai-attribution-file/2",
+  "path": "test-helpers/entra-tokens.js",
+  "added": 32,
+  "counts": {
+    "aiCompletion": 0,
+    "aiChat": 0,
+    "aiAgent": 7,
+    "aiModified": 0,
+    "pasted": 0,
+    "typed": 0,
+    "untracked": 25
+  },
+  "ranges": {
+    "ai-agent": "92-94,97,100-102",
+    "untracked": "56,61-63,87-88,90-91,95-96,98-99,104-116"
+  },
+  "ai": [
+    [92, "a", "7451a822", 0],
+    [93, "a", "d90723fa", 0],
+    [94, "a", "ad1b759f", 0],
+    [97, "a", "acf4305b", 0],
+    [100, "a", "b2289b57", 0],
+    [101, "a", "cdb27b25", 0],
+    [102, "a", "ee44a98c", 0]
+  ]
+}

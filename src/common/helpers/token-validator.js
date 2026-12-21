@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, errors, jwtVerify } from 'jose'
+import { createRemoteJWKSet, decodeJwt, errors, jwtVerify } from 'jose'
 
 import { config } from '#/config.js'
 import {
@@ -32,7 +32,26 @@ export class TokenError extends Error {
 }
 
 const DEV_TOKEN_PREFIX = 'dev-mock'
-const REQUIRED_CLAIMS = ['exp', 'iat', 'nbf', 'oid', 'tid', 'scp', 'azp', 'ver']
+const V2_REQUIRED_CLAIMS = [
+  'exp',
+  'iat',
+  'nbf',
+  'oid',
+  'tid',
+  'scp',
+  'azp',
+  'ver'
+]
+const V1_REQUIRED_CLAIMS = [
+  'exp',
+  'iat',
+  'nbf',
+  'oid',
+  'tid',
+  'scp',
+  'appid',
+  'ver'
+]
 // A missing claim is reported as the check that needed it.
 const MISSING_CLAIM_ERRORS = {
   iss: TOKEN_ERRORS.issuer,
@@ -40,7 +59,8 @@ const MISSING_CLAIM_ERRORS = {
   ver: TOKEN_ERRORS.version,
   tid: TOKEN_ERRORS.tenant,
   scp: TOKEN_ERRORS.scope,
-  azp: TOKEN_ERRORS.client
+  azp: TOKEN_ERRORS.client,
+  appid: TOKEN_ERRORS.client
 }
 const jwksByTenant = new Map()
 
@@ -51,6 +71,7 @@ export function readAuthSettings() {
     clientId: config.get('auth.entraBackendClientId'),
     scope: config.get('auth.entraBackendScope'),
     allowedClientIds: parseGuidList(config.get('auth.allowedClientIds')),
+    acceptV1Tokens: config.get('auth.acceptV1Tokens'),
     clockToleranceSeconds: config.get('auth.clockToleranceSeconds'),
     jwksTimeoutMs: config.get('auth.jwksTimeoutMs'),
     jwksCacheMaxAgeMs: config.get('auth.jwksCacheMaxAgeMs'),
@@ -59,18 +80,25 @@ export function readAuthSettings() {
   }
 }
 
+const JWKS_PATHS = { '1.0': 'discovery/keys', '2.0': 'discovery/v2.0/keys' }
+
 export function createJwksResolver({
   tenantId,
   timeoutMs,
   cacheMaxAgeMs,
-  cooldownMs
+  cooldownMs,
+  version = '2.0'
 }) {
-  if (!jwksByTenant.has(tenantId)) {
+  if (!JWKS_PATHS[version]) {
+    throw new Error(`Unknown token version ${version}`)
+  }
+  const cacheKey = version === '1.0' ? `${tenantId}/v1` : tenantId
+  if (!jwksByTenant.has(cacheKey)) {
     jwksByTenant.set(
-      tenantId,
+      cacheKey,
       createRemoteJWKSet(
         new URL(
-          `https://login.microsoftonline.com/${tenantId}/discovery/v2.0/keys`
+          `https://login.microsoftonline.com/${tenantId}/${JWKS_PATHS[version]}`
         ),
         {
           timeoutDuration: timeoutMs,
@@ -80,15 +108,20 @@ export function createJwksResolver({
       )
     )
   }
-  return jwksByTenant.get(tenantId)
+  return jwksByTenant.get(cacheKey)
 }
 
 // Group names are kept exactly as emitted; no normalisation or GUID check.
+// email is for display only; a guest's unique_name may not be an address.
 const toClaims = (payload) => ({
   oid: payload.oid,
   tid: payload.tid,
   name: payload.name,
-  email: payload.email ?? payload.preferred_username,
+  email:
+    payload.email ??
+    payload.preferred_username ??
+    payload.upn ??
+    payload.unique_name,
   groups: Array.isArray(payload.groups)
     ? payload.groups.filter((group) => typeof group === 'string')
     : []
@@ -175,23 +208,66 @@ function mapJoseError(error) {
 const isDevToken = (token) =>
   token === DEV_TOKEN_PREFIX || token.startsWith(`${DEV_TOKEN_PREFIX}.`)
 
-async function verifySignature(token, settings, options) {
-  const { tenantId, clientId } = settings
+const V1_ISSUER_PREFIX = 'https://sts.windows.net/'
+const v1Issuer = (tenantId) => `${V1_ISSUER_PREFIX}${tenantId}/`
+
+const v2Rules = ({ tenantId, clientId }) => ({
+  version: '2.0',
+  issuer: `https://login.microsoftonline.com/${tenantId}/v2.0`,
+  audience: clientId,
+  requiredClaims: V2_REQUIRED_CLAIMS,
+  clientClaim: 'azp',
+  clientAuthClaim: 'azpacr'
+})
+
+const v1Rules = ({ tenantId, clientId }) => ({
+  version: '1.0',
+  issuer: v1Issuer(tenantId),
+  audience: [`api://${clientId}`, clientId],
+  requiredClaims: V1_REQUIRED_CLAIMS,
+  clientClaim: 'appid',
+  clientAuthClaim: 'appidacr'
+})
+
+const unverifiedIssuer = (token) => {
+  try {
+    return decodeJwt(token).iss
+  } catch {
+    return undefined
+  }
+}
+
+// The unverified iss only selects which rule set applies; every check in
+// that set is still enforced, so a token cannot opt out of any of them. A
+// v1.0 token is refused up front when v1.0 is off so the logged reason says so.
+function selectRules(token, settings) {
+  const issuer = unverifiedIssuer(token)
+  if (typeof issuer === 'string' && issuer.startsWith(V1_ISSUER_PREFIX)) {
+    if (settings.acceptV1Tokens !== true) {
+      throw new TokenError(TOKEN_ERRORS.version, 'v1.0 tokens are not accepted')
+    }
+    return v1Rules(settings)
+  }
+  return v2Rules(settings)
+}
+
+async function verifySignature(token, settings, rules, options) {
   const jwks =
     options.jwks ??
     createJwksResolver({
-      tenantId,
+      tenantId: settings.tenantId,
       timeoutMs: settings.jwksTimeoutMs,
       cacheMaxAgeMs: settings.jwksCacheMaxAgeMs,
-      cooldownMs: settings.jwksCooldownMs
+      cooldownMs: settings.jwksCooldownMs,
+      version: rules.version
     })
   try {
     const { payload } = await jwtVerify(token, jwks, {
       algorithms: ['RS256'],
-      issuer: `https://login.microsoftonline.com/${tenantId}/v2.0`,
-      audience: clientId,
+      issuer: rules.issuer,
+      audience: rules.audience,
       clockTolerance: settings.clockToleranceSeconds,
-      requiredClaims: REQUIRED_CLAIMS,
+      requiredClaims: rules.requiredClaims,
       ...(options.now ? { currentDate: options.now } : {})
     })
     return payload
@@ -202,15 +278,15 @@ async function verifySignature(token, settings, options) {
 
 const ALLOWED_CLIENT_AUTH = new Set(['1', '2'])
 
-function isAllowedClient(payload, settings) {
+function isAllowedClient(payload, settings, rules) {
   return (
-    settings.allowedClientIds.includes(payload.azp) &&
-    ALLOWED_CLIENT_AUTH.has(String(payload.azpacr))
+    settings.allowedClientIds.includes(payload[rules.clientClaim]) &&
+    ALLOWED_CLIENT_AUTH.has(String(payload[rules.clientAuthClaim]))
   )
 }
 
-function assertTokenClaims(payload, settings) {
-  if (payload.ver !== '2.0') {
+function assertTokenClaims(payload, settings, rules) {
+  if (payload.ver !== rules.version) {
     throw new TokenError(TOKEN_ERRORS.version, 'Unexpected token version')
   }
   if (payload.tid !== settings.tenantId) {
@@ -220,7 +296,7 @@ function assertTokenClaims(payload, settings) {
   if (!scopes.includes(settings.scope)) {
     throw new TokenError(TOKEN_ERRORS.scope, 'Required scope missing')
   }
-  if (!isAllowedClient(payload, settings)) {
+  if (!isAllowedClient(payload, settings, rules)) {
     throw new TokenError(TOKEN_ERRORS.client, 'Client is not allowed')
   }
   if (typeof payload.oid !== 'string' || !GUID_PATTERN.test(payload.oid)) {
@@ -230,7 +306,8 @@ function assertTokenClaims(payload, settings) {
 }
 
 /**
- * Verifies an Entra ID v2 delegated access token issued for this API and
+ * Verifies an Entra ID delegated access token (v2.0, or v1.0 when
+ * acceptV1Tokens is on) issued for this API and
  * returns the caller's claims. Throws a TokenError with a stable `code` when
  * the token is invalid for any reason. Called on every request.
  * options: { jwks, settings, now }
@@ -253,7 +330,8 @@ export async function verifyAccessToken(token, options = {}) {
     throw new TokenError(TOKEN_ERRORS.jwks, 'Entra is not configured')
   }
 
-  const payload = await verifySignature(token, settings, options)
-  assertTokenClaims(payload, settings)
+  const rules = selectRules(token, settings)
+  const payload = await verifySignature(token, settings, rules, options)
+  assertTokenClaims(payload, settings, rules)
   return toClaims(payload)
 }

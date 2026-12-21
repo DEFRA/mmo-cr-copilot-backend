@@ -1,0 +1,25 @@
+{
+  "schema": "ai-attribution-file/2",
+  "path": "src/plugins/entra-auth.js",
+  "added": 20,
+  "counts": {
+    "aiCompletion": 0,
+    "aiChat": 0,
+    "aiAgent": 5,
+    "aiModified": 0,
+    "pasted": 0,
+    "typed": 0,
+    "untracked": 15
+  },
+  "ranges": {
+    "ai-agent": "145-146,149,153-154",
+    "untracked": "109,115-116,134,139-144,147-148,150-152"
+  },
+  "ai": [
+    [145, "a", "a31996cd", 0],
+    [146, "a", "9845a6a3", 0],
+    [149, "a", "9845a6a3", 0],
+    [153, "a", "a31996cd", 0],
+    [154, "a", "9845a6a3", 0]
+  ]
+}

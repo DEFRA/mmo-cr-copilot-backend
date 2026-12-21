@@ -2,6 +2,7 @@ import {
   TEST_IDS,
   createSigningKeys,
   signAccessToken,
+  signV1AccessToken,
   unsignedToken,
   validClaims
 } from '#/test-helpers/entra-tokens.js'
@@ -12,7 +13,8 @@ const CONFIG_KEYS = {
   'auth.devBypass': false,
   'auth.entraTenantId': TEST_IDS.tenant,
   'auth.entraBackendClientId': TEST_IDS.backendClient,
-  'auth.allowedClientIds': TEST_IDS.dashboardClient
+  'auth.allowedClientIds': TEST_IDS.dashboardClient,
+  'auth.acceptV1Tokens': false
 }
 
 describe('#entra-auth strategy', () => {
@@ -109,7 +111,7 @@ describe('#entra-auth strategy', () => {
             {},
             { issuer: `https://sts.windows.net/${TEST_IDS.tenant}/` }
           ),
-        'issuer'
+        'version'
       ],
       ['expired', () => tokenFor({}, { expiresAt: 1 }), 'expired'],
       [
@@ -216,6 +218,77 @@ describe('#entra-auth strategy', () => {
     })
   })
 
+  describe('v1 access tokens', () => {
+    const v1TokenFor = (claims, options) =>
+      signV1AccessToken(keys, claims, options)
+
+    test('Should refuse a v1 token while AUTH_ACCEPT_V1_TOKENS is off', async () => {
+      const { statusCode, headers } = await get(
+        '/api/auth/me',
+        bearer(await v1TokenFor({}))
+      )
+
+      expect(statusCode).toBe(401)
+      expect(headers['www-authenticate']).toContain('error="invalid_token"')
+      expect(authFailure().args[0].event.reason).toBe('version')
+      expectNoJwtLogged()
+    })
+
+    describe('with AUTH_ACCEPT_V1_TOKENS on', () => {
+      beforeAll(() => config.set('auth.acceptV1Tokens', true))
+      afterAll(() => config.set('auth.acceptV1Tokens', false))
+
+      test('Should serve /api/auth/me to a valid v1 token', async () => {
+        const { statusCode, result } = await get(
+          '/api/auth/me',
+          bearer(await v1TokenFor({}))
+        )
+
+        expect(statusCode).toBe(200)
+        expect(result.user.email).toBe('test.user@example.test')
+      })
+
+      test('Should authorize a v1 token whose group has a role mapping', async () => {
+        await grantAccess(server.db)
+        const token = await v1TokenFor({
+          groups: ['AG-Users-CopilotAnalytics-Dashboard-Admin']
+        })
+
+        const { statusCode, result } = await server.inject({
+          method: 'POST',
+          url: '/api/auth/authorize',
+          headers: bearer(token)
+        })
+
+        expect(statusCode).toBe(200)
+        expect(result.user.roles).toEqual(['Dashboard.Admin'])
+      })
+
+      test('Should answer 401 for a v1 token from an unlisted client and log only the reason', async () => {
+        const token = await v1TokenFor({ appid: TEST_IDS.otherClient })
+
+        const { statusCode } = await get('/api/auth/me', bearer(token))
+
+        expect(statusCode).toBe(401)
+        expect(authFailure().args[0].event.reason).toBe('client')
+        expectNoJwtLogged()
+        expect(JSON.stringify(logged)).not.toContain('test.user@example.test')
+      })
+
+      test('Should answer 403 insufficient_scope for a v1 token without access_as_user', async () => {
+        const { statusCode, headers } = await get(
+          '/api/auth/me',
+          bearer(await v1TokenFor({ scp: 'other' }))
+        )
+
+        expect(statusCode).toBe(403)
+        expect(headers['www-authenticate']).toContain(
+          'error="insufficient_scope"'
+        )
+      })
+    })
+  })
+
   describe('routes that stay open', () => {
     test('Should serve /health without a token', async () => {
       expect((await get('/health')).statusCode).toBe(200)
@@ -247,5 +320,68 @@ describe('#entra-auth strategy', () => {
         'POST /api/survival'
       ])
     })
+  })
+})
+
+describe('#entra-auth start-up', () => {
+  const TENANT = '99999999-9999-4999-8999-999999999996'
+  const KEYS = {
+    'auth.devBypass': false,
+    'auth.entraTenantId': TENANT,
+    'auth.acceptV1Tokens': true
+  }
+  let config
+  let previous
+  let fetchSpy
+
+  beforeAll(async () => {
+    ;({ config } = await import('#/config.js'))
+    previous = Object.fromEntries(
+      Object.keys(KEYS).map((key) => [key, config.get(key)])
+    )
+    for (const [key, value] of Object.entries(KEYS)) {
+      config.set(key, value)
+    }
+  })
+
+  afterAll(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      config.set(key, value)
+    }
+  })
+
+  beforeEach(() => {
+    fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ keys: [] }), {
+          headers: { 'content-type': 'application/json' }
+        })
+    )
+  })
+
+  afterEach(() => fetchSpy.mockRestore())
+
+  test('Should log the v1.0 setting and warm both signing key sets', async () => {
+    const Hapi = (await import('@hapi/hapi')).default
+    const { entraAuth } = await import('#/plugins/entra-auth.js')
+    const logger = { info: vi.fn(), warn: vi.fn() }
+    const server = Hapi.server()
+    server.decorate('server', 'logger', logger)
+    await server.register(entraAuth)
+
+    await server.start()
+    try {
+      await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2))
+    } finally {
+      await server.stop()
+    }
+
+    expect(fetchSpy.mock.calls.map(([url]) => String(url)).sort()).toEqual([
+      `https://login.microsoftonline.com/${TENANT}/discovery/keys`,
+      `https://login.microsoftonline.com/${TENANT}/discovery/v2.0/keys`
+    ])
+    expect(logger.info).toHaveBeenCalledWith(
+      'Entra v1.0 access tokens are accepted (AUTH_ACCEPT_V1_TOKENS)'
+    )
   })
 })

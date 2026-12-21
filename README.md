@@ -212,24 +212,30 @@ rather than showing an error.
 
 ## Authentication
 
-Every request carries `Authorization: Bearer <Entra access token>`, issued to the dashboard on behalf
-of the signed-in user. The token is fully validated on every request (RS256 only, Entra v2 issuer for
-the configured tenant, audience, `access_as_user` scope, `tid`, `ver` 2.0, `azp` in the allow-list with
-`azpacr` 1 or 2, `exp`/`nbf` with 60 seconds of tolerance, `oid` present). A missing or invalid token
-is `401` with a `WWW-Authenticate` challenge; a valid token that is not allowed is `403`, including a
-token with a group overage (the groups claim was replaced by a link). Roles never come from the
-token: the `groups` claim is matched exactly, and case-sensitively, against group **names** in the
-`role_mappings` collection. Design and risks: [ADR 0008](docs/adr/0008-role-mappings-and-authorize-endpoint.md).
+Every request carries `Authorization: Bearer <Entra access token>`, issued to the dashboard on
+behalf of the signed-in user. The token is fully validated on every request (RS256 only, Entra v2
+issuer for the configured tenant, audience, `access_as_user` scope, `tid`, `ver` 2.0, `azp` in the
+allow-list with `azpacr` 1 or 2, `exp`/`nbf` with 60 seconds of tolerance, `oid` present). With
+`AUTH_ACCEPT_V1_TOKENS=true`, Entra v1.0 tokens are also accepted with equivalent checks: issuer
+`https://sts.windows.net/{tenant}/`, `ver` 1.0, audience `api://{client ID}` or the client ID,
+`appid` in the allow-list with `appidacr` 1 or 2, and signing keys from the v1 discovery endpoint
+([ADR 0014](docs/adr/0014-accept-entra-v1-access-tokens.md)). A missing or invalid token is `401`
+with a `WWW-Authenticate` challenge; a valid token that is not allowed is `403`, including a token
+with a group overage (the groups claim was replaced by a link). Roles never come from the token: the
+`groups` claim is matched exactly, and case-sensitively, against group **names** in the
+`role_mappings` collection. Design and risks: [ADR
+0008](docs/adr/0008-role-mappings-and-authorize-endpoint.md).
 
-| Variable                                                | Required              | Description                                                                                                |
-| :------------------------------------------------------ | :-------------------- | :--------------------------------------------------------------------------------------------------------- |
-| `ENTRA_TENANT_ID`                                       | Deployed environments | Tenant GUID; the only accepted issuer tenant                                                               |
-| `ENTRA_BACKEND_CLIENT_ID`                               | Deployed environments | This API's application (client) ID; the required audience                                                  |
-| `AUTH_ALLOWED_CLIENT_IDS`                               | Deployed environments | Comma-separated GUIDs of the clients allowed as `azp` (the dashboard)                                      |
-| `ENTRA_BACKEND_SCOPE`                                   | No                    | Required delegated scope, default `access_as_user`                                                         |
-| `AUTH_BOOTSTRAP_ADMIN_GROUP`                            | No                    | Group name seeded as Dashboard Admin when none exists, default `AG-Users-CopilotAnalytics-Dashboard-Admin` |
-| `AUTH_ROLE_CACHE_TTL_MS`, `AUTH_ROLE_CACHE_MAX_ENTRIES` | No                    | Role lookup cache, default 60000 ms and 500 entries; any mapping change clears it                          |
-| `AUTH_DEV_BYPASS`                                       | No                    | Local development and tests only: accepts `dev-mock` tokens. Startup fails in any other environment.       |
+| Variable                                                | Required              | Description                                                                                                                                     |
+| :------------------------------------------------------ | :-------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ENTRA_TENANT_ID`                                       | Deployed environments | Tenant GUID; the only accepted issuer tenant                                                                                                    |
+| `ENTRA_BACKEND_CLIENT_ID`                               | Deployed environments | This API's application (client) ID; the required audience (v1.0 tokens: also `api://{id}`)                                                      |
+| `AUTH_ALLOWED_CLIENT_IDS`                               | Deployed environments | Comma-separated GUIDs of the clients allowed as `azp` (v2.0) or `appid` (v1.0) (the dashboard)                                                  |
+| `ENTRA_BACKEND_SCOPE`                                   | No                    | Required delegated scope, default `access_as_user`                                                                                              |
+| `AUTH_ACCEPT_V1_TOKENS`                                 | No                    | Also accept Entra v1.0 access tokens. Set to `true` while the backend app registration's `requestedAccessTokenVersion` is null; default `false` |
+| `AUTH_BOOTSTRAP_ADMIN_GROUP`                            | No                    | Group name seeded as Dashboard Admin when none exists, default `AG-Users-CopilotAnalytics-Dashboard-Admin`                                      |
+| `AUTH_ROLE_CACHE_TTL_MS`, `AUTH_ROLE_CACHE_MAX_ENTRIES` | No                    | Role lookup cache, default 60000 ms and 500 entries; any mapping change clears it                                                               |
+| `AUTH_DEV_BYPASS`                                       | No                    | Local development and tests only: accepts `dev-mock` tokens. Startup fails in any other environment.                                            |
 
 Startup fails in a deployed environment if the tenant, backend client ID or allowed client IDs are
 missing. `Authorization`, `Cookie` and `x-ingest-token` are redacted from logs in every environment.

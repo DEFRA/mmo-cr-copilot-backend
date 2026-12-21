@@ -145,7 +145,7 @@ export const config = convict({
       env: 'ENTRA_TENANT_ID'
     },
     entraBackendClientId: {
-      doc: 'Client ID of the backend app registration; the only accepted aud. Required outside local development.',
+      doc: 'Client ID of the backend app registration; the required aud (v1.0 tokens: also api://{id}). Required outside local development.',
       format: 'guid-or-empty',
       default: '',
       env: 'ENTRA_BACKEND_CLIENT_ID'
@@ -157,10 +157,16 @@ export const config = convict({
       env: 'ENTRA_BACKEND_SCOPE'
     },
     allowedClientIds: {
-      doc: 'Comma-separated client IDs allowed as the token azp (the dashboard app registration). Required outside local development.',
+      doc: 'Comma-separated client IDs allowed as the token azp (v2.0) or appid (v1.0) (the dashboard app registration). Required outside local development.',
       format: 'guid-list',
       default: '',
       env: 'AUTH_ALLOWED_CLIENT_IDS'
+    },
+    acceptV1Tokens: {
+      doc: 'Also accept Entra v1.0 access tokens (issuer https://sts.windows.net/{tenant}/) for this API. Needed while the backend app registration has requestedAccessTokenVersion null; turn off once it emits v2 (ADR 0014).',
+      format: Boolean,
+      default: false,
+      env: 'AUTH_ACCEPT_V1_TOKENS'
     },
     clockToleranceSeconds: {
       doc: 'Clock skew tolerated on exp and nbf',

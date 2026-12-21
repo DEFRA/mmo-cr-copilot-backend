@@ -106,17 +106,14 @@ export const entraAuth = {
       server.auth.default(ENTRA_STRATEGY)
 
       // Warm the signing keys without delaying or failing start-up.
-      const warm = async () => {
-        const settings = readAuthSettings()
-        if (options.jwks || settings.devBypass || !settings.tenantId) {
-          return
-        }
+      const warmKeys = async (settings, version) => {
         try {
           const jwks = createJwksResolver({
             tenantId: settings.tenantId,
             timeoutMs: settings.jwksTimeoutMs,
             cacheMaxAgeMs: settings.jwksCacheMaxAgeMs,
-            cooldownMs: settings.jwksCooldownMs
+            cooldownMs: settings.jwksCooldownMs,
+            version
           })
           await jwks({ alg: 'RS256' }, { payload: '', signature: '' }).catch(
             (error) => {
@@ -134,10 +131,26 @@ export const entraAuth = {
           )
         } catch (error) {
           server.logger.warn(
-            { err: error?.code ?? error?.message },
+            { err: error?.code ?? error?.message, version },
             'Could not warm the Entra signing keys'
           )
         }
+      }
+      const warm = async () => {
+        const settings = readAuthSettings()
+        const acceptV1 = settings.acceptV1Tokens === true
+        if (acceptV1) {
+          server.logger.info(
+            'Entra v1.0 access tokens are accepted (AUTH_ACCEPT_V1_TOKENS)'
+          )
+        }
+        if (options.jwks || settings.devBypass || !settings.tenantId) {
+          return
+        }
+        const versions = acceptV1 ? ['2.0', '1.0'] : ['2.0']
+        await Promise.all(
+          versions.map((version) => warmKeys(settings, version))
+        )
       }
       server.ext('onPostStart', () => {
         void warm()
